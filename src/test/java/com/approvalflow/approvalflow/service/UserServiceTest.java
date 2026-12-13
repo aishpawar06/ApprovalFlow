@@ -1,26 +1,43 @@
 package com.approvalflow.approvalflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.approvalflow.approvalflow.dto.UserRegistrationRequest;
+import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.DuplicateEmailException;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 
 @ExtendWith(MockitoExtension.class)
 class UserServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Spy
+    private PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @InjectMocks
     private UserService userService;
@@ -71,6 +88,94 @@ class UserServiceTest {
         );
 
         assertEquals("User not found with email: missing@example.com", exception.getMessage());
+    }
+
+    @Test
+    void registerUser_succeedsAndReturnsEmployeeResponse() {
+        UserRegistrationRequest request = new UserRegistrationRequest(
+                "  Alice Smith  ",
+                "alice@example.com",
+                "StrongPass123"
+        );
+        when(userRepository.existsByEmail("alice@example.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> {
+            User userToSave = invocation.getArgument(0);
+            userToSave.setId(10L);
+            LocalDateTime now = LocalDateTime.of(2026, 12, 13, 14, 0, 0);
+            userToSave.setCreatedAt(now);
+            userToSave.setUpdatedAt(now);
+            return userToSave;
+        });
+
+        UserResponse response = userService.registerUser(request);
+
+        assertNotNull(response);
+        assertEquals(10L, response.getId());
+        assertEquals("Alice Smith", response.getFullName());
+        assertEquals("alice@example.com", response.getEmail());
+        assertEquals(UserRole.EMPLOYEE, response.getRole());
+        assertTrue(response.getActive());
+        assertNotNull(response.getCreatedAt());
+        assertNotNull(response.getUpdatedAt());
+    }
+
+    @Test
+    void registerUser_normalizesEmailAndTrimsFullName() {
+        UserRegistrationRequest request = new UserRegistrationRequest(
+                "  Alice Smith  ",
+                "  Alice.Smith@Example.COM  ",
+                "StrongPass123"
+        );
+        when(userRepository.existsByEmail("alice.smith@example.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserResponse response = userService.registerUser(request);
+
+        verify(userRepository).existsByEmail("alice.smith@example.com");
+        assertEquals("Alice Smith", response.getFullName());
+        assertEquals("alice.smith@example.com", response.getEmail());
+    }
+
+    @Test
+    void registerUser_hashesPasswordWithBCryptAndAssignsEmployeeRole() {
+        String rawPassword = "StrongPass123";
+        UserRegistrationRequest request = new UserRegistrationRequest(
+                "Alice Smith",
+                "alice@example.com",
+                rawPassword
+        );
+        when(userRepository.existsByEmail("alice@example.com")).thenReturn(false);
+        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        userService.registerUser(request);
+
+        ArgumentCaptor<User> userCaptor = ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor.capture());
+        User savedUser = userCaptor.getValue();
+
+        assertNotEquals(rawPassword, savedUser.getPasswordHash());
+        assertTrue(savedUser.getPasswordHash().startsWith("$2"));
+        assertTrue(passwordEncoder.matches(rawPassword, savedUser.getPasswordHash()));
+        assertEquals(UserRole.EMPLOYEE, savedUser.getRole());
+        assertTrue(savedUser.getActive());
+    }
+
+    @Test
+    void registerUser_throwsDuplicateEmailExceptionWhenEmailAlreadyExists() {
+        UserRegistrationRequest request = new UserRegistrationRequest(
+                "Alice Smith",
+                "  ALICE@example.com ",
+                "StrongPass123"
+        );
+        when(userRepository.existsByEmail("alice@example.com")).thenReturn(true);
+
+        DuplicateEmailException exception = assertThrows(
+                DuplicateEmailException.class,
+                () -> userService.registerUser(request)
+        );
+
+        assertEquals("An account with email 'alice@example.com' already exists.", exception.getMessage());
+        verify(userRepository, never()).save(any(User.class));
     }
 
     private User createUser(Long id, String fullName, String email, UserRole role) {
