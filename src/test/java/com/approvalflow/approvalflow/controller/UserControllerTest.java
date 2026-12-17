@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.security.SecurityConfig;
 import com.approvalflow.approvalflow.service.UserService;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
@@ -17,11 +18,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(UserController.class)
-@AutoConfigureMockMvc(addFilters = false)
+@AutoConfigureMockMvc
+@Import(SecurityConfig.class)
+@TestPropertySource(properties =
+        "app.jwt.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
 class UserControllerTest {
 
     @Autowired
@@ -31,6 +38,7 @@ class UserControllerTest {
     private UserService userService;
 
     @Test
+    @WithMockUser(roles = "ADMIN")
     void getUserById_returnsUserResponseWithoutPasswordHash() throws Exception {
         LocalDateTime now = LocalDateTime.of(2026, 12, 13, 13, 0, 0);
         User user = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE, now);
@@ -50,6 +58,7 @@ class UserControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
     void getUserByEmail_returnsUserResponseWithoutPasswordHash() throws Exception {
         LocalDateTime now = LocalDateTime.of(2026, 12, 13, 13, 0, 0);
         User user = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER, now);
@@ -67,6 +76,7 @@ class UserControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
     void getUserById_returns404JsonWhenNotFound() throws Exception {
         when(userService.getUserById(99L))
                 .thenThrow(new EntityNotFoundException("User not found with id: 99"));
@@ -81,6 +91,7 @@ class UserControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
     void getUserByEmail_returns404JsonWhenNotFound() throws Exception {
         when(userService.getUserByEmail("missing@example.com"))
                 .thenThrow(new EntityNotFoundException("User not found with email: missing@example.com"));
@@ -92,6 +103,45 @@ class UserControllerTest {
                 .andExpect(jsonPath("$.message").value("User not found with email: missing@example.com"))
                 .andExpect(jsonPath("$.timestamp").exists())
                 .andExpect(jsonPath("$.trace").doesNotExist());
+    }
+
+    @Test
+    @WithMockUser(roles = "EMPLOYEE")
+    void employee_cannotAccessEitherEndpoint() throws Exception {
+        mockMvc.perform(get("/api/users/1"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "MANAGER")
+    void manager_cannotAccessEitherEndpoint() throws Exception {
+        mockMvc.perform(get("/api/users/1"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @WithMockUser(roles = "FINANCE")
+    void finance_cannotAccessEitherEndpoint() throws Exception {
+        mockMvc.perform(get("/api/users/1"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unauthenticatedRequests_return401() throws Exception {
+        mockMvc.perform(get("/api/users/1"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isUnauthorized());
     }
 
     private User createUser(Long id, String fullName, String email, UserRole role, LocalDateTime timestamp) {
