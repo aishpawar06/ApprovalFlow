@@ -1,0 +1,179 @@
+package com.approvalflow.approvalflow.service;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.approvalflow.approvalflow.entity.ApprovalRequest;
+import com.approvalflow.approvalflow.entity.RequestStatus;
+import com.approvalflow.approvalflow.entity.User;
+import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
+import com.approvalflow.approvalflow.repository.UserRepository;
+import jakarta.persistence.EntityNotFoundException;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.access.AccessDeniedException;
+
+@ExtendWith(MockitoExtension.class)
+class ApprovalRequestServiceTest {
+
+    @Mock
+    private ApprovalRequestRepository approvalRequestRepository;
+
+    @Mock
+    private UserRepository userRepository;
+
+    @InjectMocks
+    private ApprovalRequestService approvalRequestService;
+
+    @Test
+    void createRequest_savesDraftRequestForEmployee() {
+        User employee = createUser(1L);
+        ApprovalRequest savedRequest = new ApprovalRequest(
+                "Purchase laptop",
+                "Need a replacement laptop",
+                "Expense",
+                employee);
+        savedRequest.setId(10L);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(approvalRequestRepository.save(org.mockito.ArgumentMatchers.any(
+                ApprovalRequest.class))).thenReturn(savedRequest);
+
+        ApprovalRequest result = approvalRequestService.createRequest(
+                "Purchase laptop",
+                "Need a replacement laptop",
+                "Expense",
+                1L);
+
+        assertSame(savedRequest, result);
+        assertEquals(RequestStatus.DRAFT, result.getStatus());
+        assertSame(employee, result.getSubmittedBy());
+        verify(approvalRequestRepository).save(org.mockito.ArgumentMatchers.argThat(request ->
+                "Purchase laptop".equals(request.getTitle())
+                        && "Need a replacement laptop".equals(request.getDescription())
+                        && "Expense".equals(request.getRequestType())
+                        && employee == request.getSubmittedBy()
+                        && RequestStatus.DRAFT == request.getStatus()));
+    }
+
+    @Test
+    void createRequest_throwsEntityNotFoundExceptionWhenEmployeeMissing() {
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> approvalRequestService.createRequest(
+                        "Title",
+                        "Description",
+                        "Expense",
+                        99L));
+
+        assertEquals("User not found with id: 99", exception.getMessage());
+    }
+
+    @Test
+    void getMyRequests_returnsOnlyOwnRequests() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(approvalRequestRepository.findBySubmittedBy(employee))
+                .thenReturn(List.of(request));
+
+        List<ApprovalRequest> result = approvalRequestService.getMyRequests(1L);
+
+        assertEquals(1, result.size());
+        assertSame(request, result.get(0));
+    }
+
+    @Test
+    void getMyRequestById_returnsOwnedRequest() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        when(approvalRequestRepository.findById(10L)).thenReturn(Optional.of(request));
+
+        ApprovalRequest result = approvalRequestService.getMyRequestById(10L, 1L);
+
+        assertSame(request, result);
+    }
+
+    @Test
+    void getMyRequestById_throwsAccessDeniedWhenRequestBelongsToAnotherEmployee() {
+        User employee = createUser(2L);
+        ApprovalRequest request = createRequest(10L, employee);
+        when(approvalRequestRepository.findById(10L)).thenReturn(Optional.of(request));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> approvalRequestService.getMyRequestById(10L, 1L));
+    }
+
+    @Test
+    void getMyRequestById_throwsEntityNotFoundExceptionWhenRequestMissing() {
+        when(approvalRequestRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> approvalRequestService.getMyRequestById(99L, 1L));
+
+        assertEquals("Approval request not found with id: 99", exception.getMessage());
+    }
+
+    @Test
+    void getMyRequestsByStatus_filtersRequestsForEmployee() {
+        User employee = createUser(1L);
+        ApprovalRequest submittedRequest = createRequest(10L, employee);
+        submittedRequest.setStatus(RequestStatus.SUBMITTED);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(approvalRequestRepository.findBySubmittedByAndStatus(
+                employee,
+                RequestStatus.SUBMITTED)).thenReturn(List.of(submittedRequest));
+
+        List<ApprovalRequest> result = approvalRequestService.getMyRequestsByStatus(
+                1L,
+                RequestStatus.SUBMITTED);
+
+        assertEquals(1, result.size());
+        assertSame(submittedRequest, result.get(0));
+    }
+
+    @Test
+    void getMyRequestsByStatus_throwsEntityNotFoundExceptionWhenEmployeeMissing() {
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> approvalRequestService.getMyRequestsByStatus(
+                        99L,
+                        RequestStatus.DRAFT));
+
+        assertEquals("User not found with id: 99", exception.getMessage());
+    }
+
+    private User createUser(Long id) {
+        User user = new User(
+                "Alice Smith",
+                "alice@example.com",
+                "hashed-password",
+                UserRole.EMPLOYEE);
+        user.setId(id);
+        return user;
+    }
+
+    private ApprovalRequest createRequest(Long id, User employee) {
+        ApprovalRequest request = new ApprovalRequest(
+                "Purchase laptop",
+                "Need a replacement laptop",
+                "Expense",
+                employee);
+        request.setId(id);
+        return request;
+    }
+}

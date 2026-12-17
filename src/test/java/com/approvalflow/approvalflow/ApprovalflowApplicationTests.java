@@ -1,5 +1,6 @@
 package com.approvalflow.approvalflow;
 
+import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,6 +16,9 @@ class ApprovalflowApplicationTests {
 
 	@MockitoBean
 	private UserRepository userRepository;
+
+	@MockitoBean
+	private ApprovalRequestRepository approvalRequestRepository;
 
 	@Test
 	void contextLoads() {
