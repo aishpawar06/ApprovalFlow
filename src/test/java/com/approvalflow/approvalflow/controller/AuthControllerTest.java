@@ -11,21 +11,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.approvalflow.approvalflow.dto.AuthResponse;
+import com.approvalflow.approvalflow.dto.LoginRequest;
 import com.approvalflow.approvalflow.dto.UserRegistrationRequest;
 import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.DuplicateEmailException;
+import com.approvalflow.approvalflow.service.AuthService;
 import com.approvalflow.approvalflow.service.UserService;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.ObjectMapper;
 
 @WebMvcTest(AuthController.class)
+@AutoConfigureMockMvc(addFilters = false)
 class AuthControllerTest {
 
     @Autowired
@@ -36,6 +43,54 @@ class AuthControllerTest {
 
     @MockitoBean
     private UserService userService;
+
+    @MockitoBean
+    private AuthService authService;
+
+    @Test
+    void login_returns200AndTokenResponseWithoutPassword() throws Exception {
+        LoginRequest request = new LoginRequest("alice@example.com", "StrongPass123");
+        AuthResponse response = new AuthResponse("jwt-token", 900_000L);
+        when(authService.login(any(LoginRequest.class))).thenReturn(response);
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").value("jwt-token"))
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.expiresInMillis").value(900_000))
+                .andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(content().string(not(containsString("StrongPass123"))));
+    }
+
+    @Test
+    void login_returns400WhenEmailIsInvalid() throws Exception {
+        LoginRequest request = new LoginRequest("not-an-email", "StrongPass123");
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.email").exists());
+
+        verify(authService, never()).login(any(LoginRequest.class));
+    }
+
+    @Test
+    void login_returns401ForInvalidCredentials() throws Exception {
+        LoginRequest request = new LoginRequest("alice@example.com", "incorrect-password");
+        when(authService.login(any(LoginRequest.class)))
+                .thenThrow(new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password"));
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().string(not(containsString("alice@example.com"))))
+                .andExpect(content().string(not(containsString("incorrect-password"))));
+    }
 
     @Test
     void register_returns201AndSafeUserResponse() throws Exception {
