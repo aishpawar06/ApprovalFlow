@@ -3,6 +3,7 @@ package com.approvalflow.approvalflow.service;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
+import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -52,6 +53,25 @@ public class ApprovalRequestService {
             throw new AccessDeniedException("You do not have access to this approval request");
         }
 
+        return request;
+    }
+
+    @Transactional
+    public ApprovalRequest submitMyRequest(Long requestId, Long employeeId) {
+        ApprovalRequest request = approvalRequestRepository.findByIdForUpdate(requestId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Approval request not found with id: " + requestId));
+
+        if (!employeeId.equals(request.getSubmittedBy().getId())) {
+            throw new AccessDeniedException("You do not have access to this approval request");
+        }
+
+        if (request.getStatus() != RequestStatus.DRAFT) {
+            throw new InvalidRequestStateException(
+                    "Only DRAFT approval requests can be submitted");
+        }
+
+        request.setStatus(RequestStatus.SUBMITTED);
         return request;
     }
 

@@ -81,4 +81,16 @@ public class ApprovalRequestController {
                 employee.getId());
         return ResponseEntity.ok(ApprovalRequestResponse.from(request));
     }
+
+    @PostMapping("/{id}/submit")
+    @PreAuthorize("hasRole('EMPLOYEE')")
+    public ResponseEntity<ApprovalRequestResponse> submitMyRequest(
+            @PathVariable Long id,
+            @AuthenticationPrincipal Jwt jwt) {
+        User employee = userService.getUserByEmail(jwt.getSubject());
+        ApprovalRequest submitted = approvalRequestService.submitMyRequest(
+                id,
+                employee.getId());
+        return ResponseEntity.ok(ApprovalRequestResponse.from(submitted));
+    }
 }

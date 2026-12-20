@@ -16,6 +16,7 @@ import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.security.SecurityConfig;
 import com.approvalflow.approvalflow.service.ApprovalRequestService;
 import com.approvalflow.approvalflow.service.UserService;
@@ -125,6 +126,70 @@ class ApprovalRequestControllerTest {
     }
 
     @Test
+    void submitRequest_returns200AndUsesAuthenticatedEmployeeId() throws Exception {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee, RequestStatus.SUBMITTED);
+        when(userService.getUserByEmail("alice@example.com")).thenReturn(employee);
+        when(approvalRequestService.submitMyRequest(10L, 1L)).thenReturn(request);
+
+        mockMvc.perform(post("/api/requests/10/submit")
+                        .with(employeeJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"employeeId\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(10))
+                .andExpect(jsonPath("$.status").value("SUBMITTED"))
+                .andExpect(jsonPath("$.submittedById").value(1));
+
+        verify(userService).getUserByEmail("alice@example.com");
+        verify(approvalRequestService).submitMyRequest(10L, 1L);
+    }
+
+    @Test
+    void submitRequest_returns404WhenRequestIsMissing() throws Exception {
+        User employee = createUser(1L);
+        when(userService.getUserByEmail("alice@example.com")).thenReturn(employee);
+        when(approvalRequestService.submitMyRequest(99L, 1L))
+                .thenThrow(new EntityNotFoundException(
+                        "Approval request not found with id: 99"));
+
+        mockMvc.perform(post("/api/requests/99/submit").with(employeeJwt()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404));
+    }
+
+    @Test
+    void submitRequest_returns403WhenRequestBelongsToAnotherEmployee() throws Exception {
+        User employee = createUser(1L);
+        when(userService.getUserByEmail("alice@example.com")).thenReturn(employee);
+        when(approvalRequestService.submitMyRequest(10L, 1L))
+                .thenThrow(new AccessDeniedException(
+                        "You do not have access to this approval request"));
+
+        mockMvc.perform(post("/api/requests/10/submit").with(employeeJwt()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void submitRequest_returns409WhenRequestIsNotDraft() throws Exception {
+        User employee = createUser(1L);
+        when(userService.getUserByEmail("alice@example.com")).thenReturn(employee);
+        when(approvalRequestService.submitMyRequest(10L, 1L))
+                .thenThrow(new InvalidRequestStateException(
+                        "Only DRAFT approval requests can be submitted"));
+        when(approvalRequestService.submitMyRequest(11L, 1L))
+                .thenThrow(new InvalidRequestStateException(
+                        "Only DRAFT approval requests can be submitted"));
+
+        mockMvc.perform(post("/api/requests/10/submit").with(employeeJwt()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+        mockMvc.perform(post("/api/requests/11/submit").with(employeeJwt()))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+    }
+
+    @Test
     void statusFilter_returnsFilteredRequests() throws Exception {
         User employee = createUser(1L);
         ApprovalRequest request = createRequest(10L, employee, RequestStatus.APPROVED);
@@ -219,6 +284,9 @@ class ApprovalRequestControllerTest {
 
         mockMvc.perform(get("/api/requests/10").with(adminJwt))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/requests/10/submit").with(adminJwt))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -232,6 +300,9 @@ class ApprovalRequestControllerTest {
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/requests/10"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(post("/api/requests/10/submit"))
                 .andExpect(status().isUnauthorized());
     }
 

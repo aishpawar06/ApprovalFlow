@@ -10,6 +10,7 @@ import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -124,6 +125,76 @@ class ApprovalRequestServiceTest {
                 () -> approvalRequestService.getMyRequestById(99L, 1L));
 
         assertEquals("Approval request not found with id: 99", exception.getMessage());
+    }
+
+    @Test
+    void submitMyRequest_changesDraftRequestToSubmittedUsingLockedLookup() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        ApprovalRequest result = approvalRequestService.submitMyRequest(10L, 1L);
+
+        assertSame(request, result);
+        assertEquals(RequestStatus.SUBMITTED, result.getStatus());
+        verify(approvalRequestRepository).findByIdForUpdate(10L);
+    }
+
+    @Test
+    void submitMyRequest_throwsEntityNotFoundExceptionWhenRequestMissing() {
+        when(approvalRequestRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> approvalRequestService.submitMyRequest(99L, 1L));
+
+        assertEquals("Approval request not found with id: 99", exception.getMessage());
+        verify(approvalRequestRepository).findByIdForUpdate(99L);
+    }
+
+    @Test
+    void submitMyRequest_throwsAccessDeniedWhenRequestBelongsToAnotherEmployee() {
+        User owner = createUser(2L);
+        ApprovalRequest request = createRequest(10L, owner);
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> approvalRequestService.submitMyRequest(10L, 1L));
+
+        assertEquals(RequestStatus.DRAFT, request.getStatus());
+    }
+
+    @Test
+    void submitMyRequest_rejectsAlreadySubmittedRequest() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.SUBMITTED);
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.submitMyRequest(10L, 1L));
+
+        assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+    }
+
+    @Test
+    void submitMyRequest_rejectsApprovedRequest() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.APPROVED);
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.submitMyRequest(10L, 1L));
+
+        assertEquals(RequestStatus.APPROVED, request.getStatus());
     }
 
     @Test
