@@ -16,6 +16,7 @@ import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.DuplicateEmailException;
+import com.approvalflow.approvalflow.exception.InvalidManagerAssignmentException;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
@@ -88,6 +89,90 @@ class UserServiceTest {
         );
 
         assertEquals("User not found with email: missing@example.com", exception.getMessage());
+    }
+
+    @Test
+    void assignManager_savesEmployeeWithManager() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(2L)).thenReturn(Optional.of(manager));
+        when(userRepository.save(employee)).thenReturn(employee);
+
+        User result = userService.assignManager(1L, 2L);
+
+        assertSame(employee, result);
+        assertSame(manager, result.getManager());
+        assertEquals(UserRole.EMPLOYEE, employee.getRole());
+        assertEquals(UserRole.MANAGER, manager.getRole());
+        verify(userRepository).save(employee);
+    }
+
+    @Test
+    void assignManager_rejectsEmployeeWithNonEmployeeRole() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.ADMIN);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER);
+
+        assertInvalidAssignment(employee, manager);
+    }
+
+    @Test
+    void assignManager_rejectsInactiveEmployee() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        employee.setActive(false);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER);
+
+        assertInvalidAssignment(employee, manager);
+    }
+
+    @Test
+    void assignManager_rejectsManagerWithNonManagerRole() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.FINANCE);
+
+        assertInvalidAssignment(employee, manager);
+    }
+
+    @Test
+    void assignManager_rejectsInactiveManager() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER);
+        manager.setActive(false);
+
+        assertInvalidAssignment(employee, manager);
+    }
+
+    @Test
+    void assignManager_rejectsSelfAssignment() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+
+        assertInvalidAssignment(employee, employee);
+    }
+
+    @Test
+    void assignManager_throwsEntityNotFoundExceptionWhenEmployeeIsMissing() {
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> userService.assignManager(99L, 2L));
+
+        assertEquals("Employee not found with id: 99", exception.getMessage());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void assignManager_throwsEntityNotFoundExceptionWhenManagerIsMissing() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> userService.assignManager(1L, 99L));
+
+        assertEquals("Manager not found with id: 99", exception.getMessage());
+        verify(userRepository, never()).save(any(User.class));
     }
 
     @Test
@@ -182,5 +267,18 @@ class UserServiceTest {
         User user = new User(fullName, email, "hashed-password", role);
         user.setId(id);
         return user;
+    }
+
+    private void assertInvalidAssignment(User employee, User manager) {
+        when(userRepository.findById(employee.getId())).thenReturn(Optional.of(employee));
+        if (!employee.getId().equals(manager.getId())) {
+            when(userRepository.findById(manager.getId())).thenReturn(Optional.of(manager));
+        }
+
+        assertThrows(
+                InvalidManagerAssignmentException.class,
+                () -> userService.assignManager(employee.getId(), manager.getId()));
+
+        verify(userRepository, never()).save(any(User.class));
     }
 }
