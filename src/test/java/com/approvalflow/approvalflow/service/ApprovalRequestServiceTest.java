@@ -3,14 +3,20 @@ package com.approvalflow.approvalflow.service;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
+import com.approvalflow.approvalflow.entity.AssignmentStatus;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
+import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -25,6 +31,9 @@ import org.springframework.security.access.AccessDeniedException;
 
 @ExtendWith(MockitoExtension.class)
 class ApprovalRequestServiceTest {
+
+    @Mock
+    private ApprovalAssignmentRepository approvalAssignmentRepository;
 
     @Mock
     private ApprovalRequestRepository approvalRequestRepository;
@@ -130,6 +139,9 @@ class ApprovalRequestServiceTest {
     @Test
     void submitMyRequest_changesDraftRequestToSubmittedUsingLockedLookup() {
         User employee = createUser(1L);
+        User manager = createUser(2L);
+        manager.setRole(UserRole.MANAGER);
+        employee.setManager(manager);
         ApprovalRequest request = createRequest(10L, employee);
         when(approvalRequestRepository.findByIdForUpdate(10L))
                 .thenReturn(Optional.of(request));
@@ -139,6 +151,30 @@ class ApprovalRequestServiceTest {
         assertSame(request, result);
         assertEquals(RequestStatus.SUBMITTED, result.getStatus());
         verify(approvalRequestRepository).findByIdForUpdate(10L);
+        verify(approvalAssignmentRepository).save(argThat(assignment ->
+                assignment.getApprovalRequest() == request
+                        && assignment.getAssignedTo() == manager
+                        && Integer.valueOf(1).equals(assignment.getStageNumber())
+                        && "Manager".equals(assignment.getStageName())
+                        && assignment.getStatus() == AssignmentStatus.PENDING));
+    }
+
+    @Test
+    void submitMyRequest_rejectsRequestWhenEmployeeHasNoManager() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        InvalidRequestStateException exception = assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.submitMyRequest(10L, 1L));
+
+        assertEquals(
+                "A manager must be assigned before submitting this approval request",
+                exception.getMessage());
+        assertEquals(RequestStatus.DRAFT, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test
@@ -151,6 +187,7 @@ class ApprovalRequestServiceTest {
 
         assertEquals("Approval request not found with id: 99", exception.getMessage());
         verify(approvalRequestRepository).findByIdForUpdate(99L);
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test
@@ -165,6 +202,7 @@ class ApprovalRequestServiceTest {
                 () -> approvalRequestService.submitMyRequest(10L, 1L));
 
         assertEquals(RequestStatus.DRAFT, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test
@@ -180,6 +218,7 @@ class ApprovalRequestServiceTest {
                 () -> approvalRequestService.submitMyRequest(10L, 1L));
 
         assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test
@@ -195,6 +234,7 @@ class ApprovalRequestServiceTest {
                 () -> approvalRequestService.submitMyRequest(10L, 1L));
 
         assertEquals(RequestStatus.APPROVED, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test

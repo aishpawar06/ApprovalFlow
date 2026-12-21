@@ -4,12 +4,14 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidManagerAssignmentException;
 import com.approvalflow.approvalflow.security.SecurityConfig;
 import com.approvalflow.approvalflow.service.UserService;
 import jakarta.persistence.EntityNotFoundException;
@@ -19,6 +21,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -106,12 +109,100 @@ class UserControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignManager_returnsUpdatedEmployeeWithoutSensitiveFields() throws Exception {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 13, 13, 0, 0);
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE, now);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER, now);
+        employee.setManager(manager);
+        when(userService.assignManager(1L, 2L)).thenReturn(employee);
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.fullName").value("Alice Smith"))
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(jsonPath("$.manager").doesNotExist())
+                .andExpect(content().string(not(containsString("secret-password-hash"))));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignManager_returns404WhenEmployeeIsMissing() throws Exception {
+        when(userService.assignManager(99L, 2L))
+                .thenThrow(new EntityNotFoundException("Employee not found with id: 99"));
+
+        mockMvc.perform(put("/api/users/99/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Employee not found with id: 99"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignManager_returns404WhenManagerIsMissing() throws Exception {
+        when(userService.assignManager(1L, 99L))
+                .thenThrow(new EntityNotFoundException("Manager not found with id: 99"));
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":99}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.status").value(404))
+                .andExpect(jsonPath("$.message").value("Manager not found with id: 99"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignManager_returns400ForInvalidAssignment() throws Exception {
+        when(userService.assignManager(1L, 1L))
+                .thenThrow(new InvalidManagerAssignmentException(
+                        "A user cannot be assigned as their own manager"));
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message")
+                        .value("A user cannot be assigned as their own manager"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignManager_returns400WhenManagerIdIsMissingOrInvalid() throws Exception {
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.managerId").exists());
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.managerId").exists());
+    }
+
+    @Test
     @WithMockUser(roles = "EMPLOYEE")
     void employee_cannotAccessEitherEndpoint() throws Exception {
         mockMvc.perform(get("/api/users/1"))
                 .andExpect(status().isForbidden());
 
         mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -123,6 +214,11 @@ class UserControllerTest {
 
         mockMvc.perform(get("/api/users/email/alice@example.com"))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -133,6 +229,11 @@ class UserControllerTest {
 
         mockMvc.perform(get("/api/users/email/alice@example.com"))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -141,6 +242,11 @@ class UserControllerTest {
                 .andExpect(status().isUnauthorized());
 
         mockMvc.perform(get("/api/users/email/alice@example.com"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/users/1/manager")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"managerId\":2}"))
                 .andExpect(status().isUnauthorized());
     }
 

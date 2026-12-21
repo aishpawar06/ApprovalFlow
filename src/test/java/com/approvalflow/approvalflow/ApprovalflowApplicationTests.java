@@ -1,5 +1,6 @@
 package com.approvalflow.approvalflow;
 
+import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import org.junit.jupiter.api.Test;
@@ -19,6 +20,9 @@ class ApprovalflowApplicationTests {
 
 	@MockitoBean
 	private ApprovalRequestRepository approvalRequestRepository;
+
+	@MockitoBean
+	private ApprovalAssignmentRepository approvalAssignmentRepository;
 
 	@Test
 	void contextLoads() {

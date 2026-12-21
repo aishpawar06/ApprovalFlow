@@ -1,9 +1,11 @@
 package com.approvalflow.approvalflow.service;
 
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
+import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
+import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -18,12 +20,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ApprovalRequestService {
 
+    private final ApprovalAssignmentRepository approvalAssignmentRepository;
     private final ApprovalRequestRepository approvalRequestRepository;
     private final UserRepository userRepository;
 
     public ApprovalRequestService(
+            ApprovalAssignmentRepository approvalAssignmentRepository,
             ApprovalRequestRepository approvalRequestRepository,
             UserRepository userRepository) {
+        this.approvalAssignmentRepository = approvalAssignmentRepository;
         this.approvalRequestRepository = approvalRequestRepository;
         this.userRepository = userRepository;
     }
@@ -70,6 +75,19 @@ public class ApprovalRequestService {
             throw new InvalidRequestStateException(
                     "Only DRAFT approval requests can be submitted");
         }
+
+        User manager = request.getSubmittedBy().getManager();
+        if (manager == null) {
+            throw new InvalidRequestStateException(
+                    "A manager must be assigned before submitting this approval request");
+        }
+
+        ApprovalAssignment assignment = new ApprovalAssignment(
+                request,
+                manager,
+                1,
+                "Manager");
+        approvalAssignmentRepository.save(assignment);
 
         request.setStatus(RequestStatus.SUBMITTED);
         return request;

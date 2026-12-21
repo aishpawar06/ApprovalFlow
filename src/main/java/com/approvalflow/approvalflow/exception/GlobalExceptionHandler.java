@@ -43,6 +43,12 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.CONFLICT, ex.getMessage(), null);
     }
 
+    @ExceptionHandler(InvalidManagerAssignmentException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidManagerAssignment(
+            InvalidManagerAssignmentException ex) {
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), null);
+    }
+
     @ExceptionHandler(DuplicateEmailException.class)
     public ResponseEntity<ErrorResponse> handleDuplicateEmail(DuplicateEmailException ex) {
         String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
