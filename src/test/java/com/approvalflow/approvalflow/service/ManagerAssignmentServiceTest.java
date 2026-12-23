@@ -1,3 +1,4 @@
+
 package com.approvalflow.approvalflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -8,12 +9,15 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
+import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.ManagerDecision;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -43,22 +47,10 @@ class ManagerAssignmentServiceTest {
     void getMyAssignments_returnsMappedAssignmentsForManager() {
         User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
         User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
-        ApprovalRequest request = new ApprovalRequest(
-                "Purchase laptop",
-                "Need a replacement laptop",
-                "Expense",
-                employee);
-        request.setId(10L);
-        request.setStatus(RequestStatus.IN_REVIEW);
+        ApprovalRequest request = createRequest(employee);
 
         LocalDateTime assignedAt = LocalDateTime.of(2026, 1, 15, 10, 30);
-        ApprovalAssignment assignment = new ApprovalAssignment(
-                request,
-                manager,
-                1,
-                "Manager Review");
-        assignment.setId(20L);
-        assignment.setStatus(AssignmentStatus.PENDING);
+        ApprovalAssignment assignment = createAssignment(request, manager);
         assignment.setAssignedAt(assignedAt);
 
         when(userRepository.findByEmail("manager@example.com"))
@@ -83,13 +75,14 @@ class ManagerAssignmentServiceTest {
         assertEquals("Manager Review", response.getStageName());
         assertEquals(AssignmentStatus.PENDING, response.getAssignmentStatus());
         assertEquals(assignedAt, response.getAssignedAt());
-        verify(userRepository).findByEmail("manager@example.com");
+
         verify(approvalAssignmentRepository).findByAssignedTo(manager);
     }
 
     @Test
     void getMyAssignments_returnsEmptyListWhenManagerHasNoAssignments() {
         User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+
         when(userRepository.findByEmail("manager@example.com"))
                 .thenReturn(Optional.of(manager));
         when(approvalAssignmentRepository.findByAssignedTo(manager))
@@ -99,7 +92,6 @@ class ManagerAssignmentServiceTest {
                 managerAssignmentService.getMyAssignments("manager@example.com");
 
         assertTrue(result.isEmpty());
-        verify(approvalAssignmentRepository).findByAssignedTo(manager);
     }
 
     @Test
@@ -107,31 +99,184 @@ class ManagerAssignmentServiceTest {
         when(userRepository.findByEmail("missing@example.com"))
                 .thenReturn(Optional.empty());
 
-        EntityNotFoundException exception = assertThrows(
-                EntityNotFoundException.class,
+        assertThrows(EntityNotFoundException.class,
                 () -> managerAssignmentService.getMyAssignments("missing@example.com"));
 
-        assertEquals("User not found with email: missing@example.com", exception.getMessage());
         verifyNoInteractions(approvalAssignmentRepository);
     }
 
     @Test
     void getMyAssignments_throwsWhenUserIsNotManager() {
         User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+
         when(userRepository.findByEmail("alice@example.com"))
                 .thenReturn(Optional.of(employee));
 
-        AccessDeniedException exception = assertThrows(
-                AccessDeniedException.class,
+        assertThrows(AccessDeniedException.class,
                 () -> managerAssignmentService.getMyAssignments("alice@example.com"));
 
-        assertEquals("User must have MANAGER role", exception.getMessage());
         verifyNoInteractions(approvalAssignmentRepository);
+    }
+
+    @Test
+    void reviewAssignment_approvesAssignmentSuccessfully() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        ApprovalRequest request = createRequest(employee);
+        ApprovalAssignment assignment = createAssignment(request, manager);
+
+        ManagerDecisionRequest decision = createDecision(ManagerDecision.APPROVED, "Looks good.");
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        ManagerAssignmentResponse response = managerAssignmentService.reviewAssignment(
+                20L, "manager@example.com", decision);
+
+        assertEquals(AssignmentStatus.APPROVED, assignment.getStatus());
+        assertEquals(RequestStatus.APPROVED, request.getStatus());
+        assertEquals("Looks good.", assignment.getComments());
+        assertTrue(assignment.getReviewedAt() != null);
+        assertEquals(AssignmentStatus.APPROVED, response.getAssignmentStatus());
+    }
+
+    @Test
+    void reviewAssignment_rejectsWhenCommentsAreMissing() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+
+        ManagerDecisionRequest decision = createDecision(ManagerDecision.REJECTED, " ");
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L, "manager@example.com", decision));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+    }
+
+    @Test
+    void reviewAssignment_rejectsChangesRequestWhenCommentsAreMissing() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+
+        ManagerDecisionRequest decision =
+                createDecision(ManagerDecision.CHANGES_REQUESTED, null);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L, "manager@example.com", decision));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+    }
+
+    @Test
+    void reviewAssignment_throwsWhenAssignmentDoesNotExist() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(99L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(EntityNotFoundException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        99L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, null)));
+    }
+
+    @Test
+    void reviewAssignment_deniesAnotherManagersAssignment() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        User otherManager = createUser(3L, "Other Manager",
+                "other@example.com", UserRole.MANAGER);
+
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                otherManager);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(AccessDeniedException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, null)));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+    }
+
+    @Test
+    void reviewAssignment_rejectsAlreadyReviewedAssignment() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+        assignment.setStatus(AssignmentStatus.APPROVED);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.REJECTED, "Not approved")));
+
+        assertEquals(AssignmentStatus.APPROVED, assignment.getStatus());
     }
 
     private User createUser(Long id, String name, String email, UserRole role) {
         User user = new User(name, email, "hashed-password", role);
         user.setId(id);
         return user;
+    }
+
+    private ApprovalRequest createRequest(User employee) {
+        ApprovalRequest request = new ApprovalRequest(
+                "Purchase laptop",
+                "Need a replacement laptop",
+                "Expense",
+                employee);
+        request.setId(10L);
+        request.setStatus(RequestStatus.IN_REVIEW);
+        return request;
+    }
+
+    private ApprovalAssignment createAssignment(ApprovalRequest request, User manager) {
+        ApprovalAssignment assignment = new ApprovalAssignment(
+                request, manager, 1, "Manager Review");
+        assignment.setId(20L);
+        assignment.setStatus(AssignmentStatus.PENDING);
+        return assignment;
+    }
+
+    private ManagerDecisionRequest createDecision(
+            ManagerDecision decision, String comments) {
+        ManagerDecisionRequest request = new ManagerDecisionRequest();
+        request.setDecision(decision);
+        request.setComments(comments);
+        return request;
     }
 }

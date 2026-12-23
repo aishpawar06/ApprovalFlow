@@ -1,11 +1,19 @@
+
 package com.approvalflow.approvalflow.service;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
+import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
+import com.approvalflow.approvalflow.entity.ApprovalAssignment;
+import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.ManagerDecision;
+import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.LocalDateTime;
 import java.util.List;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
@@ -40,5 +48,73 @@ public class ManagerAssignmentService {
         return approvalAssignmentRepository.findByAssignedTo(manager).stream()
                 .map(ManagerAssignmentResponse::from)
                 .toList();
+    }
+
+    @Transactional
+    public ManagerAssignmentResponse reviewAssignment(
+            Long assignmentId,
+            String managerEmail,
+            ManagerDecisionRequest decisionRequest) {
+
+        User manager = userRepository.findByEmail(managerEmail)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "User not found with email: " + managerEmail));
+
+        if (manager.getRole() != UserRole.MANAGER) {
+            throw new AccessDeniedException("User must have MANAGER role");
+        }
+
+        ApprovalAssignment assignment = approvalAssignmentRepository
+                .findByIdForUpdate(assignmentId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Approval assignment not found with id: " + assignmentId));
+
+        if (!manager.getId().equals(assignment.getAssignedTo().getId())) {
+            throw new AccessDeniedException(
+                    "You are not authorized to review this assignment");
+        }
+
+        if (assignment.getStatus() != AssignmentStatus.PENDING) {
+            throw new InvalidRequestStateException(
+                    "Only PENDING assignments can be reviewed");
+        }
+
+        ManagerDecision decision = decisionRequest.getDecision();
+        String comments = decisionRequest.getComments();
+
+        if (decision == ManagerDecision.REJECTED
+                || decision == ManagerDecision.CHANGES_REQUESTED) {
+            if (comments == null || comments.isBlank()) {
+                throw new InvalidRequestStateException(
+                        "Comments are required for rejection or change requests");
+            }
+        }
+
+        if (comments != null) {
+            comments = comments.trim();
+            if (comments.isEmpty()) {
+                comments = null;
+            }
+        }
+
+        switch (decision) {
+            case APPROVED -> {
+                assignment.setStatus(AssignmentStatus.APPROVED);
+                assignment.getApprovalRequest().setStatus(RequestStatus.APPROVED);
+            }
+            case REJECTED -> {
+                assignment.setStatus(AssignmentStatus.REJECTED);
+                assignment.getApprovalRequest().setStatus(RequestStatus.REJECTED);
+            }
+            case CHANGES_REQUESTED -> {
+                assignment.setStatus(AssignmentStatus.CHANGES_REQUESTED);
+                assignment.getApprovalRequest().setStatus(RequestStatus.CHANGES_REQUESTED);
+            }
+        }
+
+        assignment.setComments(comments);
+        assignment.setReviewedAt(LocalDateTime.now());
+
+        return ManagerAssignmentResponse.from(assignment);
     }
 }

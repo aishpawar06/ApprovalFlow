@@ -7,6 +7,10 @@ import com.approvalflow.approvalflow.entity.User;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 /**
  * Spring Data JPA repository for approval assignment persistence and lookup operations.
@@ -23,4 +27,8 @@ public interface ApprovalAssignmentRepository extends JpaRepository<ApprovalAssi
     Optional<ApprovalAssignment> findByApprovalRequest_IdAndStageNumber(
             Long approvalRequestId,
             Integer stageNumber);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT assignment FROM ApprovalAssignment assignment WHERE assignment.id = :assignmentId")
+    Optional<ApprovalAssignment> findByIdForUpdate(
+            @Param("assignmentId") Long assignmentId);
 }

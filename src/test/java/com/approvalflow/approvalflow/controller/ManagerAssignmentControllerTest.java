@@ -1,14 +1,19 @@
+
 package com.approvalflow.approvalflow.controller;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
+import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.security.SecurityConfig;
@@ -20,6 +25,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -54,6 +60,7 @@ class ManagerAssignmentControllerTest {
                 "Manager Review",
                 AssignmentStatus.PENDING,
                 LocalDateTime.of(2026, 12, 13, 14, 0, 0));
+
         when(managerAssignmentService.getMyAssignments("manager@example.com"))
                 .thenReturn(List.of(assignment));
 
@@ -93,6 +100,107 @@ class ManagerAssignmentControllerTest {
     @Test
     void unauthenticatedUserCannotAccessManagerAssignments() throws Exception {
         mockMvc.perform(get("/api/manager/assignments"))
+                .andExpect(status().isUnauthorized());
+
+        verifyNoInteractions(managerAssignmentService);
+    }
+
+    @Test
+    void managerCanApproveAssignment() throws Exception {
+        ManagerAssignmentResponse response = new ManagerAssignmentResponse(
+                20L, 10L, "Purchase laptop", "Need a replacement laptop",
+                "Expense", "Alice Smith", "alice@example.com",
+                RequestStatus.APPROVED, 1, "Manager Review",
+                AssignmentStatus.APPROVED, LocalDateTime.now());
+
+        when(managerAssignmentService.reviewAssignment(
+                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class)))
+                .thenReturn(response);
+
+        mockMvc.perform(patch("/api/manager/assignments/20/decision")
+                        .with(managerJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "decision": "APPROVED",
+                                    "comments": "Looks good."
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assignmentStatus").value("APPROVED"))
+                .andExpect(jsonPath("$.requestStatus").value("APPROVED"));
+
+        verify(managerAssignmentService).reviewAssignment(
+                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class));
+    }
+
+    @Test
+    void managerCanRejectAssignment() throws Exception {
+        ManagerAssignmentResponse response = new ManagerAssignmentResponse(
+                20L, 10L, "Purchase laptop", "Need a replacement laptop",
+                "Expense", "Alice Smith", "alice@example.com",
+                RequestStatus.REJECTED, 1, "Manager Review",
+                AssignmentStatus.REJECTED, LocalDateTime.now());
+
+        when(managerAssignmentService.reviewAssignment(
+                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class)))
+                .thenReturn(response);
+
+        mockMvc.perform(patch("/api/manager/assignments/20/decision")
+                        .with(managerJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "decision": "REJECTED",
+                                    "comments": "Insufficient justification."
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.assignmentStatus").value("REJECTED"));
+
+        verify(managerAssignmentService).reviewAssignment(
+                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class));
+    }
+
+    @Test
+    void managerDecisionRequiresDecisionField() throws Exception {
+        mockMvc.perform(patch("/api/manager/assignments/20/decision")
+                        .with(managerJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "comments": "Some comments."
+                                }
+                                """))
+                .andExpect(status().isBadRequest());
+
+        verifyNoInteractions(managerAssignmentService);
+    }
+
+    @Test
+    void employeeCannotReviewAssignment() throws Exception {
+        mockMvc.perform(patch("/api/manager/assignments/20/decision")
+                        .with(employeeJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "decision": "APPROVED"
+                                }
+                                """))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(managerAssignmentService);
+    }
+
+    @Test
+    void unauthenticatedUserCannotReviewAssignment() throws Exception {
+        mockMvc.perform(patch("/api/manager/assignments/20/decision")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "decision": "APPROVED"
+                                }
+                                """))
                 .andExpect(status().isUnauthorized());
 
         verifyNoInteractions(managerAssignmentService);
