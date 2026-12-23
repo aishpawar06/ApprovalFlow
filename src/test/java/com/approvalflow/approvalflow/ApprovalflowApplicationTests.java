@@ -2,6 +2,7 @@ package com.approvalflow.approvalflow;
 
 import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
+import com.approvalflow.approvalflow.repository.AuditLogRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,6 +24,9 @@ class ApprovalflowApplicationTests {
 
 	@MockitoBean
 	private ApprovalAssignmentRepository approvalAssignmentRepository;
+
+	@MockitoBean
+	private AuditLogRepository auditLogRepository;
 
 	@Test
 	void contextLoads() {

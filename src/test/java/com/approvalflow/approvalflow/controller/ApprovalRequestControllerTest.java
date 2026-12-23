@@ -4,21 +4,27 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.approvalflow.approvalflow.dto.CreateApprovalRequest;
+import com.approvalflow.approvalflow.dto.AuditLogResponse;
+import com.approvalflow.approvalflow.dto.ResubmitApprovalRequest;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
+import com.approvalflow.approvalflow.entity.AuditAction;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.security.SecurityConfig;
 import com.approvalflow.approvalflow.service.ApprovalRequestService;
+import com.approvalflow.approvalflow.service.AuditLogService;
 import com.approvalflow.approvalflow.service.UserService;
 import jakarta.persistence.EntityNotFoundException;
 import java.time.LocalDateTime;
@@ -52,6 +58,9 @@ class ApprovalRequestControllerTest {
 
     @MockitoBean
     private ApprovalRequestService approvalRequestService;
+
+    @MockitoBean
+    private AuditLogService auditLogService;
 
     @MockitoBean
     private UserService userService;
@@ -190,6 +199,157 @@ class ApprovalRequestControllerTest {
     }
 
     @Test
+    void resubmitRequest_returns200AndUsesAuthenticatedEmployeeIdentity() throws Exception {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee, RequestStatus.SUBMITTED);
+        ResubmitApprovalRequest body = new ResubmitApprovalRequest(
+                "Updated request",
+                "Updated details",
+                "Equipment");
+        when(userService.getUserByEmail("alice@example.com")).thenReturn(employee);
+        when(approvalRequestService.resubmitMyRequest(
+                10L,
+                1L,
+                "Updated request",
+                "Updated details",
+                "Equipment")).thenReturn(request);
+
+        mockMvc.perform(put("/api/requests/10/resubmit")
+                        .with(employeeJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(10))
+                .andExpect(jsonPath("$.status").value("SUBMITTED"))
+                .andExpect(jsonPath("$.submittedById").value(1));
+
+        verify(userService).getUserByEmail("alice@example.com");
+        verify(approvalRequestService).resubmitMyRequest(
+                10L,
+                1L,
+                "Updated request",
+                "Updated details",
+                "Equipment");
+    }
+
+    @Test
+    void resubmitRequest_returns400AndDoesNotCallServiceForInvalidBody() throws Exception {
+        ResubmitApprovalRequest body = new ResubmitApprovalRequest(" ", "", " ");
+
+        mockMvc.perform(put("/api/requests/10/resubmit")
+                        .with(employeeJwt())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.fieldErrors.title").exists())
+                .andExpect(jsonPath("$.fieldErrors.description").exists())
+                .andExpect(jsonPath("$.fieldErrors.requestType").exists());
+
+        verify(approvalRequestService, never()).resubmitMyRequest(
+                any(), any(), any(), any(), any());
+        verify(userService, never()).getUserByEmail(any());
+    }
+
+    @Test
+    void auditHistory_employeeCanReadOwnRequestHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "alice@example.com"))
+                .thenReturn(List.of(auditEntry(
+                        1L,
+                        AuditAction.REQUEST_CREATED,
+                        null,
+                        RequestStatus.DRAFT,
+                        LocalDateTime.of(2026, 12, 1, 10, 0))));
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(employeeJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("REQUEST_CREATED"))
+                .andExpect(jsonPath("$[0].actorId").value(1))
+                .andExpect(jsonPath("$[0].approvalRequestId").value(10))
+                .andExpect(jsonPath("$[0].previousStatus").doesNotExist())
+                .andExpect(jsonPath("$[0].newStatus").value("DRAFT"));
+
+        verify(auditLogService).getRequestAuditHistory(10L, "alice@example.com");
+    }
+
+    @Test
+    void auditHistory_employeeCannotReadAnotherEmployeesRequestHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "alice@example.com"))
+                .thenThrow(new AccessDeniedException("Not the request owner"));
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(employeeJwt()))
+                .andExpect(status().isForbidden());
+
+        verify(auditLogService).getRequestAuditHistory(10L, "alice@example.com");
+    }
+
+    @Test
+    void auditHistory_managerCanReadAssignedRequestHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "manager@example.com"))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(managerJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        verify(auditLogService).getRequestAuditHistory(10L, "manager@example.com");
+    }
+
+    @Test
+    void auditHistory_managerCannotReadUnassignedRequestHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "manager@example.com"))
+                .thenThrow(new AccessDeniedException("Not assigned to request"));
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(managerJwt()))
+                .andExpect(status().isForbidden());
+
+        verify(auditLogService).getRequestAuditHistory(10L, "manager@example.com");
+    }
+
+    @Test
+    void auditHistory_adminCanReadAnyRequestHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "admin@example.com"))
+                .thenReturn(List.of());
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(adminJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+
+        verify(auditLogService).getRequestAuditHistory(10L, "admin@example.com");
+    }
+
+    @Test
+    void auditHistory_doesNotAllowFinanceRoleYet() throws Exception {
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(financeJwt()))
+                .andExpect(status().isForbidden());
+
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void auditHistory_returnsRecordsChronologically() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "alice@example.com"))
+                .thenReturn(List.of(
+                        auditEntry(
+                                1L,
+                                AuditAction.REQUEST_CREATED,
+                                null,
+                                RequestStatus.DRAFT,
+                                LocalDateTime.of(2026, 12, 1, 10, 0)),
+                        auditEntry(
+                                1L,
+                                AuditAction.REQUEST_SUBMITTED,
+                                RequestStatus.DRAFT,
+                                RequestStatus.SUBMITTED,
+                                LocalDateTime.of(2026, 12, 1, 10, 1))));
+
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(employeeJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("REQUEST_CREATED"))
+                .andExpect(jsonPath("$[1].action").value("REQUEST_SUBMITTED"));
+    }
+
+    @Test
     void statusFilter_returnsFilteredRequests() throws Exception {
         User employee = createUser(1L);
         ApprovalRequest request = createRequest(10L, employee, RequestStatus.APPROVED);
@@ -287,6 +447,16 @@ class ApprovalRequestControllerTest {
 
         mockMvc.perform(post("/api/requests/10/submit").with(adminJwt))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/requests/10/resubmit")
+                        .with(adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new ResubmitApprovalRequest(
+                                "Title", "Description", "Expense"))))
+                .andExpect(status().isForbidden());
+
+        verify(approvalRequestService, never()).resubmitMyRequest(
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -304,12 +474,55 @@ class ApprovalRequestControllerTest {
 
         mockMvc.perform(post("/api/requests/10/submit"))
                 .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/requests/10/resubmit")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"Title\",\"description\":\"Description\","
+                                + "\"requestType\":\"Expense\"}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/requests/10/audit-logs"))
+                .andExpect(status().isUnauthorized());
     }
 
     private RequestPostProcessor employeeJwt() {
         return jwt()
                 .jwt(jwt -> jwt.subject("alice@example.com").claim("role", "EMPLOYEE"))
                 .authorities(new SimpleGrantedAuthority("ROLE_EMPLOYEE"));
+    }
+
+    private RequestPostProcessor managerJwt() {
+        return jwt()
+                .jwt(jwt -> jwt.subject("manager@example.com").claim("role", "MANAGER"))
+                .authorities(new SimpleGrantedAuthority("ROLE_MANAGER"));
+    }
+
+    private RequestPostProcessor adminJwt() {
+        return jwt()
+                .jwt(jwt -> jwt.subject("admin@example.com").claim("role", "ADMIN"))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+    }
+
+    private RequestPostProcessor financeJwt() {
+        return jwt()
+                .jwt(jwt -> jwt.subject("finance@example.com").claim("role", "FINANCE"))
+                .authorities(new SimpleGrantedAuthority("ROLE_FINANCE"));
+    }
+
+    private AuditLogResponse auditEntry(
+            Long actorId,
+            AuditAction action,
+            RequestStatus previousStatus,
+            RequestStatus newStatus,
+            LocalDateTime createdAt) {
+        return new AuditLogResponse(
+                null,
+                actorId,
+                action,
+                10L,
+                previousStatus,
+                newStatus,
+                createdAt);
     }
 
     private User createUser(Long id) {

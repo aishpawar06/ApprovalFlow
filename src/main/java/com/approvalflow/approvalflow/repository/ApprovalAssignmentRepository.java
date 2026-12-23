@@ -22,11 +22,28 @@ public interface ApprovalAssignmentRepository extends JpaRepository<ApprovalAssi
             AssignmentStatus status);
 
     List<ApprovalAssignment> findByApprovalRequest(ApprovalRequest approvalRequest);
+
+    boolean existsByApprovalRequest_IdAndAssignedTo_Id(
+            Long approvalRequestId,
+            Long assignedToId);
+
     List<ApprovalAssignment> findByAssignedTo(User assignedTo);
 
     Optional<ApprovalAssignment> findByApprovalRequest_IdAndStageNumber(
             Long approvalRequestId,
             Integer stageNumber);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            SELECT assignment
+            FROM ApprovalAssignment assignment
+            WHERE assignment.approvalRequest.id = :requestId
+              AND assignment.stageNumber = :stageNumber
+            """)
+    Optional<ApprovalAssignment> findByApprovalRequestIdAndStageNumberForUpdate(
+            @Param("requestId") Long requestId,
+            @Param("stageNumber") Integer stageNumber);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT assignment FROM ApprovalAssignment assignment WHERE assignment.id = :assignmentId")
     Optional<ApprovalAssignment> findByIdForUpdate(

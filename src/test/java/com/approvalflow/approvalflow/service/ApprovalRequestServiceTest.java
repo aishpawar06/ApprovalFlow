@@ -1,25 +1,31 @@
 package com.approvalflow.approvalflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.AuditAction;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidApprovalRequestException;
 import com.approvalflow.approvalflow.exception.InvalidRequestStateException;
 import com.approvalflow.approvalflow.repository.ApprovalAssignmentRepository;
 import com.approvalflow.approvalflow.repository.ApprovalRequestRepository;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -40,6 +46,9 @@ class ApprovalRequestServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private ApprovalRequestService approvalRequestService;
@@ -72,6 +81,12 @@ class ApprovalRequestServiceTest {
                         && "Expense".equals(request.getRequestType())
                         && employee == request.getSubmittedBy()
                         && RequestStatus.DRAFT == request.getStatus()));
+        verify(auditLogService).record(
+                employee,
+                savedRequest,
+                AuditAction.REQUEST_CREATED,
+                null,
+                RequestStatus.DRAFT);
     }
 
     @Test
@@ -157,6 +172,12 @@ class ApprovalRequestServiceTest {
                         && Integer.valueOf(1).equals(assignment.getStageNumber())
                         && "Manager".equals(assignment.getStageName())
                         && assignment.getStatus() == AssignmentStatus.PENDING));
+        verify(auditLogService).record(
+                employee,
+                request,
+                AuditAction.REQUEST_SUBMITTED,
+                RequestStatus.DRAFT,
+                RequestStatus.SUBMITTED);
     }
 
     @Test
@@ -175,6 +196,7 @@ class ApprovalRequestServiceTest {
                 exception.getMessage());
         assertEquals(RequestStatus.DRAFT, request.getStatus());
         verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -235,6 +257,230 @@ class ApprovalRequestServiceTest {
 
         assertEquals(RequestStatus.APPROVED, request.getStatus());
         verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+    }
+
+    @Test
+    void resubmitMyRequest_updatesRequestAndResetsExistingManagerAssignment() {
+        User employee = createUser(1L);
+        User previousManager = createUser(2L);
+        previousManager.setRole(UserRole.MANAGER);
+        User currentManager = createUser(3L);
+        currentManager.setRole(UserRole.MANAGER);
+        employee.setManager(currentManager);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.CHANGES_REQUESTED);
+        ApprovalAssignment assignment =
+                new ApprovalAssignment(request, previousManager, 1, "Manager");
+        assignment.setStatus(AssignmentStatus.CHANGES_REQUESTED);
+        assignment.setAssignedAt(LocalDateTime.of(2026, 12, 1, 10, 0));
+        assignment.setReviewedAt(LocalDateTime.of(2026, 12, 2, 10, 0));
+        assignment.setComments("Please include the vendor quote.");
+        when(approvalAssignmentRepository.findByApprovalRequestIdAndStageNumberForUpdate(10L, 1))
+                .thenReturn(Optional.of(assignment));
+        when(approvalRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(request));
+
+        ApprovalRequest result = approvalRequestService.resubmitMyRequest(
+                10L,
+                1L,
+                "Updated request",
+                "Updated details",
+                "Equipment");
+
+        assertSame(request, result);
+        assertEquals("Updated request", request.getTitle());
+        assertEquals("Updated details", request.getDescription());
+        assertEquals("Equipment", request.getRequestType());
+        assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+        assertSame(currentManager, assignment.getAssignedTo());
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertTrue(assignment.getAssignedAt().isAfter(
+                LocalDateTime.of(2026, 12, 1, 10, 0)));
+        assertNull(assignment.getReviewedAt());
+        assertEquals("Please include the vendor quote.", assignment.getComments());
+        verify(approvalAssignmentRepository)
+                .findByApprovalRequestIdAndStageNumberForUpdate(10L, 1);
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verify(auditLogService).record(
+                employee,
+                request,
+                AuditAction.EMPLOYEE_RESUBMITTED,
+                RequestStatus.CHANGES_REQUESTED,
+                RequestStatus.SUBMITTED);
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsWhenEmployeeHasNoManager() {
+        User employee = createUser(1L);
+        User previousManager = createUser(2L);
+        previousManager.setRole(UserRole.MANAGER);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.CHANGES_REQUESTED);
+        ApprovalAssignment assignment =
+                new ApprovalAssignment(request, previousManager, 1, "Manager");
+        assignment.setStatus(AssignmentStatus.CHANGES_REQUESTED);
+        when(approvalAssignmentRepository.findByApprovalRequestIdAndStageNumberForUpdate(10L, 1))
+                .thenReturn(Optional.of(assignment));
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        assertEquals(RequestStatus.CHANGES_REQUESTED, request.getStatus());
+        assertEquals(AssignmentStatus.CHANGES_REQUESTED, assignment.getStatus());
+        assertSame(previousManager, assignment.getAssignedTo());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsWhenCurrentManagerIsNotManager() {
+        User employee = createUser(1L);
+        User previousManager = createUser(2L);
+        previousManager.setRole(UserRole.MANAGER);
+        User currentManager = createUser(3L);
+        employee.setManager(currentManager);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.CHANGES_REQUESTED);
+        ApprovalAssignment assignment =
+                new ApprovalAssignment(request, previousManager, 1, "Manager");
+        assignment.setStatus(AssignmentStatus.CHANGES_REQUESTED);
+        when(approvalAssignmentRepository.findByApprovalRequestIdAndStageNumberForUpdate(10L, 1))
+                .thenReturn(Optional.of(assignment));
+        when(approvalRequestRepository.findByIdForUpdate(10L))
+                .thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        assertEquals(RequestStatus.CHANGES_REQUESTED, request.getStatus());
+        assertEquals(AssignmentStatus.CHANGES_REQUESTED, assignment.getStatus());
+        assertSame(previousManager, assignment.getAssignedTo());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void resubmitMyRequest_throwsEntityNotFoundWhenRequestMissing() {
+        when(approvalRequestRepository.findByIdForUpdate(99L)).thenReturn(Optional.empty());
+
+        assertThrows(
+                EntityNotFoundException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        99L, 1L, "Title", "Description", "Expense"));
+    }
+
+    @Test
+    void resubmitMyRequest_deniesEmployeeWhenRequestBelongsToAnotherEmployee() {
+        User owner = createUser(2L);
+        ApprovalRequest request = createRequest(10L, owner);
+        when(approvalRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(request));
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        verify(approvalRequestRepository, never()).save(any(ApprovalRequest.class));
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsRequestNotInChangesRequestedStatus() {
+        User employee = createUser(1L);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.IN_REVIEW);
+        when(approvalRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        assertEquals(RequestStatus.IN_REVIEW, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsMissingManagerAssignment() {
+        User employee = createUser(1L);
+        User manager = createUser(2L);
+        manager.setRole(UserRole.MANAGER);
+        employee.setManager(manager);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.CHANGES_REQUESTED);
+        when(approvalRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        assertEquals(RequestStatus.CHANGES_REQUESTED, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsInvalidManagerAssignment() {
+        User employee = createUser(1L);
+        User manager = createUser(2L);
+        manager.setRole(UserRole.MANAGER);
+        employee.setManager(manager);
+        ApprovalRequest request = createRequest(10L, employee);
+        request.setStatus(RequestStatus.CHANGES_REQUESTED);
+        ApprovalAssignment assignment = new ApprovalAssignment(request, manager, 1, "Manager");
+        assignment.setStatus(AssignmentStatus.PENDING);
+        when(approvalAssignmentRepository.findByApprovalRequestIdAndStageNumberForUpdate(10L, 1))
+                .thenReturn(Optional.of(assignment));
+        when(approvalRequestRepository.findByIdForUpdate(10L)).thenReturn(Optional.of(request));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "Expense"));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertEquals(RequestStatus.CHANGES_REQUESTED, request.getStatus());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsInvalidFieldsBeforeLoadingEntities() {
+        InvalidApprovalRequestException titleException = assertThrows(
+                InvalidApprovalRequestException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, " ", "Description", "Expense"));
+        assertThrows(
+                InvalidApprovalRequestException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", null, "Expense"));
+        assertThrows(
+                InvalidApprovalRequestException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", " "));
+
+        assertEquals(
+                "Title is required and must not exceed 150 characters",
+                titleException.getMessage());
+        verify(approvalRequestRepository, never()).findByIdForUpdate(any());
+        verify(approvalAssignmentRepository, never())
+                .findByApprovalRequestIdAndStageNumberForUpdate(any(), any());
+    }
+
+    @Test
+    void resubmitMyRequest_rejectsFieldsExceedingMaximumLength() {
+        assertThrows(
+                InvalidApprovalRequestException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "x".repeat(151), "Description", "Expense"));
+        assertThrows(
+                InvalidApprovalRequestException.class,
+                () -> approvalRequestService.resubmitMyRequest(
+                        10L, 1L, "Title", "Description", "x".repeat(101)));
     }
 
     @Test

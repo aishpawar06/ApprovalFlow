@@ -43,6 +43,12 @@ public class GlobalExceptionHandler {
         return buildErrorResponse(HttpStatus.CONFLICT, ex.getMessage(), null);
     }
 
+    @ExceptionHandler(InvalidApprovalRequestException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidApprovalRequest(
+            InvalidApprovalRequestException ex) {
+        return buildErrorResponse(HttpStatus.BAD_REQUEST, ex.getMessage(), null);
+    }
+
     @ExceptionHandler(InvalidManagerAssignmentException.class)
     public ResponseEntity<ErrorResponse> handleInvalidManagerAssignment(
             InvalidManagerAssignmentException ex) {

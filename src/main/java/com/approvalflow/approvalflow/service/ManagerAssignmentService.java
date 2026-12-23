@@ -5,6 +5,7 @@ import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
 import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.AuditAction;
 import com.approvalflow.approvalflow.entity.ManagerDecision;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
@@ -27,12 +28,15 @@ public class ManagerAssignmentService {
 
     private final ApprovalAssignmentRepository approvalAssignmentRepository;
     private final UserRepository userRepository;
+    private final AuditLogService auditLogService;
 
     public ManagerAssignmentService(
             ApprovalAssignmentRepository approvalAssignmentRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            AuditLogService auditLogService) {
         this.approvalAssignmentRepository = approvalAssignmentRepository;
         this.userRepository = userRepository;
+        this.auditLogService = auditLogService;
     }
 
     @Transactional(readOnly = true)
@@ -79,6 +83,11 @@ public class ManagerAssignmentService {
                     "Only PENDING assignments can be reviewed");
         }
 
+        if (assignment.getApprovalRequest().getStatus() != RequestStatus.SUBMITTED) {
+            throw new InvalidRequestStateException(
+                    "Only SUBMITTED approval requests can be reviewed");
+        }
+
         ManagerDecision decision = decisionRequest.getDecision();
         String comments = decisionRequest.getComments();
 
@@ -97,6 +106,7 @@ public class ManagerAssignmentService {
             }
         }
 
+        RequestStatus previousStatus = assignment.getApprovalRequest().getStatus();
         switch (decision) {
             case APPROVED -> {
                 assignment.setStatus(AssignmentStatus.APPROVED);
@@ -114,6 +124,18 @@ public class ManagerAssignmentService {
 
         assignment.setComments(comments);
         assignment.setReviewedAt(LocalDateTime.now());
+
+        AuditAction auditAction = switch (decision) {
+            case APPROVED -> AuditAction.MANAGER_APPROVED;
+            case REJECTED -> AuditAction.MANAGER_REJECTED;
+            case CHANGES_REQUESTED -> AuditAction.MANAGER_CHANGES_REQUESTED;
+        };
+        auditLogService.record(
+                manager,
+                assignment.getApprovalRequest(),
+                auditAction,
+                previousStatus,
+                assignment.getApprovalRequest().getStatus());
 
         return ManagerAssignmentResponse.from(assignment);
     }

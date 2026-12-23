@@ -2,6 +2,7 @@
 package com.approvalflow.approvalflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.verify;
@@ -13,6 +14,7 @@ import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.AuditAction;
 import com.approvalflow.approvalflow.entity.ManagerDecision;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
@@ -26,6 +28,8 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -39,6 +43,9 @@ class ManagerAssignmentServiceTest {
 
     @Mock
     private UserRepository userRepository;
+
+    @Mock
+    private AuditLogService auditLogService;
 
     @InjectMocks
     private ManagerAssignmentService managerAssignmentService;
@@ -70,7 +77,7 @@ class ManagerAssignmentServiceTest {
         assertEquals("Expense", response.getRequestType());
         assertEquals("Alice Smith", response.getEmployeeName());
         assertEquals("alice@example.com", response.getEmployeeEmail());
-        assertEquals(RequestStatus.IN_REVIEW, response.getRequestStatus());
+        assertEquals(RequestStatus.SUBMITTED, response.getRequestStatus());
         assertEquals(1, response.getStageNumber());
         assertEquals("Manager Review", response.getStageName());
         assertEquals(AssignmentStatus.PENDING, response.getAssignmentStatus());
@@ -140,6 +147,96 @@ class ManagerAssignmentServiceTest {
         assertEquals("Looks good.", assignment.getComments());
         assertTrue(assignment.getReviewedAt() != null);
         assertEquals(AssignmentStatus.APPROVED, response.getAssignmentStatus());
+        verify(auditLogService).record(
+                manager,
+                request,
+                AuditAction.MANAGER_APPROVED,
+                RequestStatus.SUBMITTED,
+                RequestStatus.APPROVED);
+    }
+
+    @Test
+    void reviewAssignment_recordsManagerRejection() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalRequest request = createRequest(
+                createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE));
+        ApprovalAssignment assignment = createAssignment(request, manager);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        managerAssignmentService.reviewAssignment(
+                20L,
+                "manager@example.com",
+                createDecision(ManagerDecision.REJECTED, "Not approved."));
+
+        verify(auditLogService).record(
+                manager,
+                request,
+                AuditAction.MANAGER_REJECTED,
+                RequestStatus.SUBMITTED,
+                RequestStatus.REJECTED);
+    }
+
+    @Test
+    void reviewAssignment_recordsChangesRequestedDecision() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalRequest request = createRequest(
+                createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE));
+        ApprovalAssignment assignment = createAssignment(request, manager);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        managerAssignmentService.reviewAssignment(
+                20L,
+                "manager@example.com",
+                createDecision(ManagerDecision.CHANGES_REQUESTED, "Add a vendor quote."));
+
+        verify(auditLogService).record(
+                manager,
+                request,
+                AuditAction.MANAGER_CHANGES_REQUESTED,
+                RequestStatus.SUBMITTED,
+                RequestStatus.CHANGES_REQUESTED);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RequestStatus.class,
+            names = {
+                "DRAFT",
+                "IN_REVIEW",
+                "APPROVED",
+                "REJECTED",
+                "CHANGES_REQUESTED",
+                "CANCELLED"
+            })
+    void reviewAssignment_rejectsWhenRequestIsNotSubmitted(RequestStatus requestStatus) {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalRequest request = createRequest(
+                createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE));
+        request.setStatus(requestStatus);
+        ApprovalAssignment assignment = createAssignment(request, manager);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, null)));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertEquals(requestStatus, request.getStatus());
+        assertNull(assignment.getComments());
+        assertNull(assignment.getReviewedAt());
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -161,6 +258,7 @@ class ManagerAssignmentServiceTest {
                         20L, "manager@example.com", decision));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
@@ -260,7 +358,7 @@ class ManagerAssignmentServiceTest {
                 "Expense",
                 employee);
         request.setId(10L);
-        request.setStatus(RequestStatus.IN_REVIEW);
+        request.setStatus(RequestStatus.SUBMITTED);
         return request;
     }
 
