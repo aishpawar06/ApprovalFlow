@@ -16,6 +16,7 @@ import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.DuplicateEmailException;
+import com.approvalflow.approvalflow.exception.InvalidFinanceAssignmentException;
 import com.approvalflow.approvalflow.exception.InvalidManagerAssignmentException;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -176,6 +177,127 @@ class UserServiceTest {
     }
 
     @Test
+    void assignFinanceReviewer_savesEmployeeWithFinanceReviewer() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User financeReviewer = createUser(3L, "Casey Finance", "casey@example.com", UserRole.FINANCE);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(3L)).thenReturn(Optional.of(financeReviewer));
+        when(userRepository.save(employee)).thenReturn(employee);
+
+        User result = userService.assignFinanceReviewer(1L, 3L);
+
+        assertSame(employee, result);
+        assertSame(financeReviewer, result.getFinanceReviewer());
+        assertEquals(UserRole.EMPLOYEE, employee.getRole());
+        assertEquals(UserRole.FINANCE, financeReviewer.getRole());
+        verify(userRepository).save(employee);
+    }
+
+    @Test
+    void assignFinanceReviewer_allowsReassignment() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User previousReviewer = createUser(3L, "Previous Finance", "previous@example.com", UserRole.FINANCE);
+        User newReviewer = createUser(4L, "New Finance", "new@example.com", UserRole.FINANCE);
+        employee.setFinanceReviewer(previousReviewer);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(4L)).thenReturn(Optional.of(newReviewer));
+        when(userRepository.save(employee)).thenReturn(employee);
+
+        User result = userService.assignFinanceReviewer(1L, 4L);
+
+        assertSame(employee, result);
+        assertSame(newReviewer, result.getFinanceReviewer());
+        verify(userRepository).save(employee);
+    }
+
+    @Test
+    void assignFinanceReviewer_invalidReassignmentPreservesExistingReviewer() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User existingReviewer = createUser(
+                3L, "Existing Finance", "existing@example.com", UserRole.FINANCE);
+        User inactiveReviewer = createUser(
+                4L, "Inactive Finance", "inactive@example.com", UserRole.FINANCE);
+        inactiveReviewer.setActive(false);
+        employee.setFinanceReviewer(existingReviewer);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(4L)).thenReturn(Optional.of(inactiveReviewer));
+
+        assertThrows(
+                InvalidFinanceAssignmentException.class,
+                () -> userService.assignFinanceReviewer(1L, 4L));
+
+        assertSame(existingReviewer, employee.getFinanceReviewer());
+        verify(userRepository, never()).save(employee);
+    }
+
+    @Test
+    void assignFinanceReviewer_rejectsEmployeeWithNonEmployeeRole() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.ADMIN);
+        User reviewer = createUser(3L, "Casey Finance", "casey@example.com", UserRole.FINANCE);
+
+        assertInvalidFinanceAssignment(employee, reviewer);
+    }
+
+    @Test
+    void assignFinanceReviewer_rejectsInactiveEmployee() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        employee.setActive(false);
+        User reviewer = createUser(3L, "Casey Finance", "casey@example.com", UserRole.FINANCE);
+
+        assertInvalidFinanceAssignment(employee, reviewer);
+    }
+
+    @Test
+    void assignFinanceReviewer_rejectsReviewerWithNonFinanceRole() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User reviewer = createUser(3L, "Casey Manager", "casey@example.com", UserRole.MANAGER);
+
+        assertInvalidFinanceAssignment(employee, reviewer);
+    }
+
+    @Test
+    void assignFinanceReviewer_rejectsInactiveReviewer() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User reviewer = createUser(3L, "Casey Finance", "casey@example.com", UserRole.FINANCE);
+        reviewer.setActive(false);
+
+        assertInvalidFinanceAssignment(employee, reviewer);
+    }
+
+    @Test
+    void assignFinanceReviewer_rejectsSelfAssignment() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+
+        assertInvalidFinanceAssignment(employee, employee);
+    }
+
+    @Test
+    void assignFinanceReviewer_throwsEntityNotFoundWhenEmployeeIsMissing() {
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> userService.assignFinanceReviewer(99L, 3L));
+
+        assertEquals("Employee not found with id: 99", exception.getMessage());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void assignFinanceReviewer_throwsEntityNotFoundWhenReviewerIsMissing() {
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        when(userRepository.findById(1L)).thenReturn(Optional.of(employee));
+        when(userRepository.findById(99L)).thenReturn(Optional.empty());
+
+        EntityNotFoundException exception = assertThrows(
+                EntityNotFoundException.class,
+                () -> userService.assignFinanceReviewer(1L, 99L));
+
+        assertEquals("Finance reviewer not found with id: 99", exception.getMessage());
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
     void registerUser_succeedsAndReturnsEmployeeResponse() {
         UserRegistrationRequest request = new UserRegistrationRequest(
                 "  Alice Smith  ",
@@ -278,6 +400,24 @@ class UserServiceTest {
         assertThrows(
                 InvalidManagerAssignmentException.class,
                 () -> userService.assignManager(employee.getId(), manager.getId()));
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    private void assertInvalidFinanceAssignment(User employee, User financeReviewer) {
+        when(userRepository.findById(employee.getId())).thenReturn(Optional.of(employee));
+        if (employee.getRole() == UserRole.EMPLOYEE
+                && Boolean.TRUE.equals(employee.getActive())
+                && !employee.getId().equals(financeReviewer.getId())) {
+            when(userRepository.findById(financeReviewer.getId()))
+                    .thenReturn(Optional.of(financeReviewer));
+        }
+
+        assertThrows(
+                InvalidFinanceAssignmentException.class,
+                () -> userService.assignFinanceReviewer(
+                        employee.getId(),
+                        financeReviewer.getId()));
 
         verify(userRepository, never()).save(any(User.class));
     }

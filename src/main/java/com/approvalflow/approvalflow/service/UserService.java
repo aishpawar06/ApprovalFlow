@@ -5,6 +5,7 @@ import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
 import com.approvalflow.approvalflow.exception.DuplicateEmailException;
+import com.approvalflow.approvalflow.exception.InvalidFinanceAssignmentException;
 import com.approvalflow.approvalflow.exception.InvalidManagerAssignmentException;
 import com.approvalflow.approvalflow.repository.UserRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -82,6 +83,43 @@ public class UserService {
         }
 
         employee.setManager(manager);
+        return userRepository.save(employee);
+    }
+
+    @Transactional
+    public User assignFinanceReviewer(Long employeeId, Long financeReviewerId) {
+        User employee = userRepository.findById(employeeId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Employee not found with id: " + employeeId));
+
+        if (!Boolean.TRUE.equals(employee.getActive())) {
+            throw new InvalidFinanceAssignmentException(
+                    "Employee user must be active");
+        }
+        if (employee.getRole() != UserRole.EMPLOYEE) {
+            throw new InvalidFinanceAssignmentException(
+                    "Employee user must have EMPLOYEE role");
+        }
+
+        if (Objects.equals(employee.getId(), financeReviewerId)) {
+            throw new InvalidFinanceAssignmentException(
+                    "A user cannot be assigned as their own Finance reviewer");
+        }
+
+        User financeReviewer = userRepository.findById(financeReviewerId)
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Finance reviewer not found with id: " + financeReviewerId));
+
+        if (!Boolean.TRUE.equals(financeReviewer.getActive())) {
+            throw new InvalidFinanceAssignmentException(
+                    "Finance reviewer must be active");
+        }
+        if (financeReviewer.getRole() != UserRole.FINANCE) {
+            throw new InvalidFinanceAssignmentException(
+                    "Finance reviewer must have FINANCE role");
+        }
+
+        employee.setFinanceReviewer(financeReviewer);
         return userRepository.save(employee);
     }
 

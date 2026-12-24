@@ -1,5 +1,6 @@
 package com.approvalflow.approvalflow.controller;
 
+import com.approvalflow.approvalflow.dto.AssignFinanceReviewerRequest;
 import com.approvalflow.approvalflow.dto.AssignManagerRequest;
 import com.approvalflow.approvalflow.dto.UserResponse;
 import com.approvalflow.approvalflow.entity.User;
@@ -47,6 +48,17 @@ public class UserController {
             @PathVariable Long employeeId,
             @Valid @RequestBody AssignManagerRequest request) {
         User employee = userService.assignManager(employeeId, request.getManagerId());
+        return ResponseEntity.ok(UserResponse.from(employee));
+    }
+
+    @PutMapping("/{employeeId}/finance-reviewer")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<UserResponse> assignFinanceReviewer(
+            @PathVariable Long employeeId,
+            @Valid @RequestBody AssignFinanceReviewerRequest request) {
+        User employee = userService.assignFinanceReviewer(
+                employeeId,
+                request.getFinanceReviewerId());
         return ResponseEntity.ok(UserResponse.from(employee));
     }
 }

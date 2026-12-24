@@ -46,6 +46,10 @@ public class User {
     @JoinColumn(name = "manager_id")
     private User manager;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "finance_reviewer_id")
+    private User financeReviewer;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
@@ -124,6 +128,14 @@ public class User {
 
     public void setManager(User manager) {
         this.manager = manager;
+    }
+
+    public User getFinanceReviewer() {
+        return financeReviewer;
+    }
+
+    public void setFinanceReviewer(User financeReviewer) {
+        this.financeReviewer = financeReviewer;
     }
 
     public Boolean getActive() {

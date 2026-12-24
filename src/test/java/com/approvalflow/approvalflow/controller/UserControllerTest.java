@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
+import com.approvalflow.approvalflow.exception.InvalidFinanceAssignmentException;
 import com.approvalflow.approvalflow.exception.InvalidManagerAssignmentException;
 import com.approvalflow.approvalflow.security.SecurityConfig;
 import com.approvalflow.approvalflow.service.UserService;
@@ -192,6 +193,91 @@ class UserControllerTest {
     }
 
     @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignFinanceReviewer_returnsUpdatedEmployeeWithSafeFinanceReviewerId() throws Exception {
+        LocalDateTime now = LocalDateTime.of(2026, 12, 13, 13, 0, 0);
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE, now);
+        User manager = createUser(2L, "Bob Jones", "bob@example.com", UserRole.MANAGER, now);
+        User financeReviewer = createUser(
+                3L, "Casey Finance", "casey@example.com", UserRole.FINANCE, now);
+        employee.setManager(manager);
+        employee.setFinanceReviewer(financeReviewer);
+        when(userService.assignFinanceReviewer(1L, 3L)).thenReturn(employee);
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.financeReviewerId").value(3))
+                .andExpect(jsonPath("$.financeReviewer").doesNotExist())
+                .andExpect(jsonPath("$.manager").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist())
+                .andExpect(content().string(not(containsString("secret-password-hash"))))
+                .andExpect(content().string(not(containsString("casey@example.com"))));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignFinanceReviewer_returns404WhenEmployeeIsMissing() throws Exception {
+        when(userService.assignFinanceReviewer(99L, 3L))
+                .thenThrow(new EntityNotFoundException("Employee not found with id: 99"));
+
+        mockMvc.perform(put("/api/users/99/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message").value("Employee not found with id: 99"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignFinanceReviewer_returns404WhenFinanceReviewerIsMissing() throws Exception {
+        when(userService.assignFinanceReviewer(1L, 99L))
+                .thenThrow(new EntityNotFoundException("Finance reviewer not found with id: 99"));
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":99}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.message")
+                        .value("Finance reviewer not found with id: 99"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignFinanceReviewer_returns400ForInvalidAssignment() throws Exception {
+        when(userService.assignFinanceReviewer(1L, 1L))
+                .thenThrow(new InvalidFinanceAssignmentException(
+                        "A user cannot be assigned as their own Finance reviewer"));
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.status").value(400))
+                .andExpect(jsonPath("$.message")
+                        .value("A user cannot be assigned as their own Finance reviewer"));
+    }
+
+    @Test
+    @WithMockUser(roles = "ADMIN")
+    void assignFinanceReviewer_requiresPositiveReviewerId() throws Exception {
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.financeReviewerId").exists());
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.financeReviewerId").exists());
+    }
+
+    @Test
     @WithMockUser(roles = "EMPLOYEE")
     void employee_cannotAccessEitherEndpoint() throws Exception {
         mockMvc.perform(get("/api/users/1"))
@@ -203,6 +289,11 @@ class UserControllerTest {
         mockMvc.perform(put("/api/users/1/manager")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"managerId\":2}"))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -219,6 +310,11 @@ class UserControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"managerId\":2}"))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -234,6 +330,11 @@ class UserControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"managerId\":2}"))
                 .andExpect(status().isForbidden());
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test
@@ -247,6 +348,11 @@ class UserControllerTest {
         mockMvc.perform(put("/api/users/1/manager")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"managerId\":2}"))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(put("/api/users/1/finance-reviewer")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"financeReviewerId\":3}"))
                 .andExpect(status().isUnauthorized());
     }
 

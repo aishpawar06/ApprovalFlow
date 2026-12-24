@@ -14,6 +14,7 @@ public class UserResponse {
     private final String email;
     private final UserRole role;
     private final Boolean active;
+    private final Long financeReviewerId;
     private final LocalDateTime createdAt;
     private final LocalDateTime updatedAt;
 
@@ -25,11 +26,24 @@ public class UserResponse {
             Boolean active,
             LocalDateTime createdAt,
             LocalDateTime updatedAt) {
+        this(id, fullName, email, role, active, null, createdAt, updatedAt);
+    }
+
+    public UserResponse(
+            Long id,
+            String fullName,
+            String email,
+            UserRole role,
+            Boolean active,
+            Long financeReviewerId,
+            LocalDateTime createdAt,
+            LocalDateTime updatedAt) {
         this.id = id;
         this.fullName = fullName;
         this.email = email;
         this.role = role;
         this.active = active;
+        this.financeReviewerId = financeReviewerId;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
@@ -41,6 +55,9 @@ public class UserResponse {
                 user.getEmail(),
                 user.getRole(),
                 user.getActive(),
+                user.getFinanceReviewer() == null
+                        ? null
+                        : user.getFinanceReviewer().getId(),
                 user.getCreatedAt(),
                 user.getUpdatedAt()
         );
@@ -64,6 +81,10 @@ public class UserResponse {
 
     public Boolean getActive() {
         return active;
+    }
+
+    public Long getFinanceReviewerId() {
+        return financeReviewerId;
     }
 
     public LocalDateTime getCreatedAt() {
