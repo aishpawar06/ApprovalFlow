@@ -109,8 +109,28 @@ public class ManagerAssignmentService {
         RequestStatus previousStatus = assignment.getApprovalRequest().getStatus();
         switch (decision) {
             case APPROVED -> {
+                User employee = assignment.getApprovalRequest().getSubmittedBy();
+                User financeReviewer = employee.getFinanceReviewer();
+                if (financeReviewer == null) {
+                    throw new InvalidRequestStateException(
+                            "A Finance reviewer must be assigned before Manager approval");
+                }
+                if (!Boolean.TRUE.equals(financeReviewer.getActive())) {
+                    throw new InvalidRequestStateException(
+                            "The assigned Finance reviewer must be active");
+                }
+                if (financeReviewer.getRole() != UserRole.FINANCE) {
+                    throw new InvalidRequestStateException(
+                            "The assigned reviewer must have FINANCE role");
+                }
+
                 assignment.setStatus(AssignmentStatus.APPROVED);
-                assignment.getApprovalRequest().setStatus(RequestStatus.APPROVED);
+                assignment.getApprovalRequest().setStatus(RequestStatus.IN_REVIEW);
+                approvalAssignmentRepository.save(new ApprovalAssignment(
+                        assignment.getApprovalRequest(),
+                        financeReviewer,
+                        2,
+                        "Finance Review"));
             }
             case REJECTED -> {
                 assignment.setStatus(AssignmentStatus.REJECTED);

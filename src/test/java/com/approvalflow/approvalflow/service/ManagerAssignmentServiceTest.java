@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -129,6 +132,9 @@ class ManagerAssignmentServiceTest {
     void reviewAssignment_approvesAssignmentSuccessfully() {
         User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
         User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User financeReviewer = createUser(
+                3L, "Finance Reviewer", "finance@example.com", UserRole.FINANCE);
+        employee.setFinanceReviewer(financeReviewer);
         ApprovalRequest request = createRequest(employee);
         ApprovalAssignment assignment = createAssignment(request, manager);
 
@@ -143,16 +149,109 @@ class ManagerAssignmentServiceTest {
                 20L, "manager@example.com", decision);
 
         assertEquals(AssignmentStatus.APPROVED, assignment.getStatus());
-        assertEquals(RequestStatus.APPROVED, request.getStatus());
+        assertEquals(RequestStatus.IN_REVIEW, request.getStatus());
         assertEquals("Looks good.", assignment.getComments());
         assertTrue(assignment.getReviewedAt() != null);
         assertEquals(AssignmentStatus.APPROVED, response.getAssignmentStatus());
+        verify(approvalAssignmentRepository).save(argThat(financeAssignment ->
+                financeAssignment.getApprovalRequest() == request
+                        && financeAssignment.getAssignedTo() == financeReviewer
+                        && Integer.valueOf(2).equals(financeAssignment.getStageNumber())
+                        && "Finance Review".equals(financeAssignment.getStageName())
+                        && financeAssignment.getStatus() == AssignmentStatus.PENDING));
         verify(auditLogService).record(
                 manager,
                 request,
                 AuditAction.MANAGER_APPROVED,
                 RequestStatus.SUBMITTED,
-                RequestStatus.APPROVED);
+                RequestStatus.IN_REVIEW);
+    }
+
+    @Test
+    void reviewAssignment_rejectsApprovalWhenFinanceReviewerIsMissingWithoutModifyingEntities() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalRequest request = createRequest(
+                createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE));
+        ApprovalAssignment assignment = createAssignment(request, manager);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+        assertNull(assignment.getComments());
+        assertNull(assignment.getReviewedAt());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void reviewAssignment_rejectsApprovalWhenFinanceReviewerIsInactiveWithoutModifyingEntities() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User financeReviewer = createUser(
+                3L, "Finance Reviewer", "finance@example.com", UserRole.FINANCE);
+        financeReviewer.setActive(false);
+        employee.setFinanceReviewer(financeReviewer);
+        ApprovalRequest request = createRequest(employee);
+        ApprovalAssignment assignment = createAssignment(request, manager);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+        assertNull(assignment.getComments());
+        assertNull(assignment.getReviewedAt());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void reviewAssignment_rejectsApprovalWhenReviewerIsNotFinanceWithoutModifyingEntities() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        User employee = createUser(1L, "Alice Smith", "alice@example.com", UserRole.EMPLOYEE);
+        User reviewer = createUser(3L, "Other Reviewer", "other@example.com", UserRole.MANAGER);
+        employee.setFinanceReviewer(reviewer);
+        ApprovalRequest request = createRequest(employee);
+        ApprovalAssignment assignment = createAssignment(request, manager);
+
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        assertEquals(RequestStatus.SUBMITTED, request.getStatus());
+        assertNull(assignment.getComments());
+        assertNull(assignment.getReviewedAt());
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
+        verifyNoInteractions(auditLogService);
     }
 
     @Test
