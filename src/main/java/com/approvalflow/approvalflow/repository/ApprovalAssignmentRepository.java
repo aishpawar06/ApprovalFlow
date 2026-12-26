@@ -29,6 +29,10 @@ public interface ApprovalAssignmentRepository extends JpaRepository<ApprovalAssi
 
     List<ApprovalAssignment> findByAssignedTo(User assignedTo);
 
+    List<ApprovalAssignment> findByAssignedToAndStageNumber(
+            User assignedTo,
+            Integer stageNumber);
+
     Optional<ApprovalAssignment> findByApprovalRequest_IdAndStageNumber(
             Long approvalRequestId,
             Integer stageNumber);
