@@ -13,12 +13,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
-import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
+import com.approvalflow.approvalflow.dto.AssignmentDecisionRequest;
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
 import com.approvalflow.approvalflow.entity.ApprovalRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
+import com.approvalflow.approvalflow.entity.AssignmentDecision;
 import com.approvalflow.approvalflow.entity.AuditAction;
-import com.approvalflow.approvalflow.entity.ManagerDecision;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
@@ -138,7 +138,8 @@ class ManagerAssignmentServiceTest {
         ApprovalRequest request = createRequest(employee);
         ApprovalAssignment assignment = createAssignment(request, manager);
 
-        ManagerDecisionRequest decision = createDecision(ManagerDecision.APPROVED, "Looks good.");
+        AssignmentDecisionRequest decision =
+                createDecision(AssignmentDecision.APPROVED, "Looks good.");
 
         when(userRepository.findByEmail("manager@example.com"))
                 .thenReturn(Optional.of(manager));
@@ -184,7 +185,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+                        createDecision(AssignmentDecision.APPROVED, "Looks good.")));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
         assertEquals(RequestStatus.SUBMITTED, request.getStatus());
@@ -215,7 +216,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+                        createDecision(AssignmentDecision.APPROVED, "Looks good.")));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
         assertEquals(RequestStatus.SUBMITTED, request.getStatus());
@@ -244,7 +245,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, "Looks good.")));
+                        createDecision(AssignmentDecision.APPROVED, "Looks good.")));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
         assertEquals(RequestStatus.SUBMITTED, request.getStatus());
@@ -268,7 +269,7 @@ class ManagerAssignmentServiceTest {
         managerAssignmentService.reviewAssignment(
                 20L,
                 "manager@example.com",
-                createDecision(ManagerDecision.REJECTED, "Not approved."));
+                createDecision(AssignmentDecision.REJECTED, "Not approved."));
 
         verify(auditLogService).record(
                 manager,
@@ -292,7 +293,7 @@ class ManagerAssignmentServiceTest {
         managerAssignmentService.reviewAssignment(
                 20L,
                 "manager@example.com",
-                createDecision(ManagerDecision.CHANGES_REQUESTED, "Add a vendor quote."));
+                createDecision(AssignmentDecision.CHANGES_REQUESTED, "Add a vendor quote."));
 
         verify(auditLogService).record(
                 manager,
@@ -329,7 +330,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, null)));
+                        createDecision(AssignmentDecision.APPROVED, null)));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
         assertEquals(requestStatus, request.getStatus());
@@ -345,7 +346,7 @@ class ManagerAssignmentServiceTest {
                 createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
                 manager);
 
-        ManagerDecisionRequest decision = createDecision(ManagerDecision.REJECTED, " ");
+        AssignmentDecisionRequest decision = createDecision(AssignmentDecision.REJECTED, " ");
 
         when(userRepository.findByEmail("manager@example.com"))
                 .thenReturn(Optional.of(manager));
@@ -367,8 +368,8 @@ class ManagerAssignmentServiceTest {
                 createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
                 manager);
 
-        ManagerDecisionRequest decision =
-                createDecision(ManagerDecision.CHANGES_REQUESTED, null);
+        AssignmentDecisionRequest decision =
+                createDecision(AssignmentDecision.CHANGES_REQUESTED, null);
 
         when(userRepository.findByEmail("manager@example.com"))
                 .thenReturn(Optional.of(manager));
@@ -395,7 +396,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         99L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, null)));
+                        createDecision(AssignmentDecision.APPROVED, null)));
     }
 
     @Test
@@ -417,9 +418,78 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.APPROVED, null)));
+                        createDecision(AssignmentDecision.APPROVED, null)));
 
         assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+    }
+
+    @Test
+    void reviewAssignment_rejectsNullDecisionRequest() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        InvalidRequestStateException exception = assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L, "manager@example.com", null));
+
+        assertEquals("Decision is required", exception.getMessage());
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void reviewAssignment_rejectsNullDecision() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        InvalidRequestStateException exception = assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L, "manager@example.com", createDecision(null, null)));
+
+        assertEquals("Decision is required", exception.getMessage());
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        verifyNoInteractions(auditLogService);
+    }
+
+    @Test
+    void reviewAssignment_rejectsNonStageOneManagerAssignment() {
+        User manager = createUser(2L, "Manager", "manager@example.com", UserRole.MANAGER);
+        ApprovalAssignment assignment = createAssignment(
+                createRequest(createUser(1L, "Alice", "alice@example.com", UserRole.EMPLOYEE)),
+                manager);
+        assignment.setStageNumber(2);
+        when(userRepository.findByEmail("manager@example.com"))
+                .thenReturn(Optional.of(manager));
+        when(approvalAssignmentRepository.findByIdForUpdate(20L))
+                .thenReturn(Optional.of(assignment));
+
+        InvalidRequestStateException exception = assertThrows(
+                InvalidRequestStateException.class,
+                () -> managerAssignmentService.reviewAssignment(
+                        20L,
+                        "manager@example.com",
+                        createDecision(AssignmentDecision.APPROVED, "Looks good.")));
+
+        assertEquals(
+                "Only stage 1 Manager assignments can be reviewed",
+                exception.getMessage());
+        assertEquals(AssignmentStatus.PENDING, assignment.getStatus());
+        verifyNoInteractions(auditLogService);
+        verify(approvalAssignmentRepository, never()).save(any(ApprovalAssignment.class));
     }
 
     @Test
@@ -439,7 +509,7 @@ class ManagerAssignmentServiceTest {
                 () -> managerAssignmentService.reviewAssignment(
                         20L,
                         "manager@example.com",
-                        createDecision(ManagerDecision.REJECTED, "Not approved")));
+                        createDecision(AssignmentDecision.REJECTED, "Not approved")));
 
         assertEquals(AssignmentStatus.APPROVED, assignment.getStatus());
     }
@@ -469,9 +539,9 @@ class ManagerAssignmentServiceTest {
         return assignment;
     }
 
-    private ManagerDecisionRequest createDecision(
-            ManagerDecision decision, String comments) {
-        ManagerDecisionRequest request = new ManagerDecisionRequest();
+    private AssignmentDecisionRequest createDecision(
+            AssignmentDecision decision, String comments) {
+        AssignmentDecisionRequest request = new AssignmentDecisionRequest();
         request.setDecision(decision);
         request.setComments(comments);
         return request;

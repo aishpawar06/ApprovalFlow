@@ -1,12 +1,12 @@
 
 package com.approvalflow.approvalflow.service;
 
+import com.approvalflow.approvalflow.dto.AssignmentDecisionRequest;
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
-import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
 import com.approvalflow.approvalflow.entity.ApprovalAssignment;
+import com.approvalflow.approvalflow.entity.AssignmentDecision;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
 import com.approvalflow.approvalflow.entity.AuditAction;
-import com.approvalflow.approvalflow.entity.ManagerDecision;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.entity.User;
 import com.approvalflow.approvalflow.entity.UserRole;
@@ -58,7 +58,7 @@ public class ManagerAssignmentService {
     public ManagerAssignmentResponse reviewAssignment(
             Long assignmentId,
             String managerEmail,
-            ManagerDecisionRequest decisionRequest) {
+            AssignmentDecisionRequest decisionRequest) {
 
         User manager = userRepository.findByEmail(managerEmail)
                 .orElseThrow(() -> new EntityNotFoundException(
@@ -78,6 +78,11 @@ public class ManagerAssignmentService {
                     "You are not authorized to review this assignment");
         }
 
+        if (!Integer.valueOf(1).equals(assignment.getStageNumber())) {
+            throw new InvalidRequestStateException(
+                    "Only stage 1 Manager assignments can be reviewed");
+        }
+
         if (assignment.getStatus() != AssignmentStatus.PENDING) {
             throw new InvalidRequestStateException(
                     "Only PENDING assignments can be reviewed");
@@ -88,11 +93,18 @@ public class ManagerAssignmentService {
                     "Only SUBMITTED approval requests can be reviewed");
         }
 
-        ManagerDecision decision = decisionRequest.getDecision();
+        if (decisionRequest == null) {
+            throw new InvalidRequestStateException("Decision is required");
+        }
+
+        AssignmentDecision decision = decisionRequest.getDecision();
+        if (decision == null) {
+            throw new InvalidRequestStateException("Decision is required");
+        }
         String comments = decisionRequest.getComments();
 
-        if (decision == ManagerDecision.REJECTED
-                || decision == ManagerDecision.CHANGES_REQUESTED) {
+        if (decision == AssignmentDecision.REJECTED
+                || decision == AssignmentDecision.CHANGES_REQUESTED) {
             if (comments == null || comments.isBlank()) {
                 throw new InvalidRequestStateException(
                         "Comments are required for rejection or change requests");

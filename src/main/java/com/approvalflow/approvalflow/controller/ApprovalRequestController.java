@@ -118,7 +118,7 @@ public class ApprovalRequestController {
     }
 
     @GetMapping("/{requestId}/audit-logs")
-    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('EMPLOYEE', 'MANAGER', 'ADMIN', 'FINANCE')")
     public ResponseEntity<List<AuditLogResponse>> getRequestAuditHistory(
             @PathVariable Long requestId,
             @AuthenticationPrincipal Jwt jwt) {

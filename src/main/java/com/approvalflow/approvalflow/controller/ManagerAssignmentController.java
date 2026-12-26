@@ -2,7 +2,7 @@
 package com.approvalflow.approvalflow.controller;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
-import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
+import com.approvalflow.approvalflow.dto.AssignmentDecisionRequest;
 import com.approvalflow.approvalflow.service.ManagerAssignmentService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -45,7 +45,7 @@ public class ManagerAssignmentController {
     @PreAuthorize("hasRole('MANAGER')")
     public ResponseEntity<ManagerAssignmentResponse> reviewAssignment(
             @PathVariable Long assignmentId,
-            @Valid @RequestBody ManagerDecisionRequest decisionRequest,
+            @Valid @RequestBody AssignmentDecisionRequest decisionRequest,
             @AuthenticationPrincipal Jwt jwt) {
 
         String managerEmail = jwt.getSubject();

@@ -13,7 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.approvalflow.approvalflow.dto.ManagerAssignmentResponse;
-import com.approvalflow.approvalflow.dto.ManagerDecisionRequest;
+import com.approvalflow.approvalflow.dto.AssignmentDecisionRequest;
 import com.approvalflow.approvalflow.entity.AssignmentStatus;
 import com.approvalflow.approvalflow.entity.RequestStatus;
 import com.approvalflow.approvalflow.security.SecurityConfig;
@@ -114,7 +114,7 @@ class ManagerAssignmentControllerTest {
                 AssignmentStatus.APPROVED, LocalDateTime.now());
 
         when(managerAssignmentService.reviewAssignment(
-                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class)))
+                eq(20L), eq("manager@example.com"), any(AssignmentDecisionRequest.class)))
                 .thenReturn(response);
 
         mockMvc.perform(patch("/api/manager/assignments/20/decision")
@@ -131,7 +131,7 @@ class ManagerAssignmentControllerTest {
                 .andExpect(jsonPath("$.requestStatus").value("APPROVED"));
 
         verify(managerAssignmentService).reviewAssignment(
-                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class));
+                eq(20L), eq("manager@example.com"), any(AssignmentDecisionRequest.class));
     }
 
     @Test
@@ -143,7 +143,7 @@ class ManagerAssignmentControllerTest {
                 AssignmentStatus.REJECTED, LocalDateTime.now());
 
         when(managerAssignmentService.reviewAssignment(
-                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class)))
+                eq(20L), eq("manager@example.com"), any(AssignmentDecisionRequest.class)))
                 .thenReturn(response);
 
         mockMvc.perform(patch("/api/manager/assignments/20/decision")
@@ -159,7 +159,7 @@ class ManagerAssignmentControllerTest {
                 .andExpect(jsonPath("$.assignmentStatus").value("REJECTED"));
 
         verify(managerAssignmentService).reviewAssignment(
-                eq(20L), eq("manager@example.com"), any(ManagerDecisionRequest.class));
+                eq(20L), eq("manager@example.com"), any(AssignmentDecisionRequest.class));
     }
 
     @Test

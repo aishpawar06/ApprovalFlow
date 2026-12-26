@@ -96,8 +96,17 @@ public class AuditLogService {
             case ADMIN -> {
                 // Administrators may review any request's audit history.
             }
-            case FINANCE -> throw new AccessDeniedException(
-                    "FINANCE users cannot access approval audit history");
+            case FINANCE -> {
+                boolean isCurrentFinanceReviewer = approvalAssignmentRepository
+                        .findByApprovalRequest_IdAndStageNumber(request.getId(), 2)
+                        .map(ApprovalAssignment::getAssignedTo)
+                        .map(assignedFinance -> actor.getId().equals(assignedFinance.getId()))
+                        .orElse(false);
+                if (!isCurrentFinanceReviewer) {
+                    throw new AccessDeniedException(
+                            "You are not assigned to this approval request");
+                }
+            }
         }
     }
 }

@@ -206,19 +206,90 @@ class AuditLogServiceTest {
     }
 
     @Test
-    void getRequestAuditHistory_deniesFinanceRole() {
+    void getRequestAuditHistory_allowsFinanceReviewerAssignedToRequest() {
         User employee = createUser(1L, "alice@example.com", UserRole.EMPLOYEE);
         User finance = createUser(4L, "finance@example.com", UserRole.FINANCE);
+        ApprovalRequest request = createRequest(10L, employee);
+        ApprovalAssignment financeAssignment =
+                new ApprovalAssignment(request, finance, 2, "Finance Review");
         when(approvalRequestRepository.findById(10L))
-                .thenReturn(Optional.of(createRequest(10L, employee)));
+                .thenReturn(Optional.of(request));
         when(userRepository.findByEmail("finance@example.com"))
                 .thenReturn(Optional.of(finance));
+        when(approvalAssignmentRepository
+                .findByApprovalRequest_IdAndStageNumber(10L, 2))
+                .thenReturn(Optional.of(financeAssignment));
+        when(auditLogRepository.findByApprovalRequest_IdOrderByCreatedAtAscIdAsc(10L))
+                .thenReturn(List.of());
+
+        assertEquals(
+                List.of(),
+                auditLogService.getRequestAuditHistory(10L, "finance@example.com"));
+
+        verify(approvalAssignmentRepository)
+                .findByApprovalRequest_IdAndStageNumber(10L, 2);
+        verify(auditLogRepository)
+                .findByApprovalRequest_IdOrderByCreatedAtAscIdAsc(10L);
+    }
+
+    @Test
+    void getRequestAuditHistory_allowsFinanceReviewerAfterAssignmentIsApproved() {
+        User employee = createUser(1L, "alice@example.com", UserRole.EMPLOYEE);
+        User finance = createUser(4L, "finance@example.com", UserRole.FINANCE);
+        ApprovalRequest request = createRequest(10L, employee);
+        ApprovalAssignment financeAssignment =
+                new ApprovalAssignment(request, finance, 2, "Finance Review");
+        financeAssignment.setStatus(AssignmentStatus.APPROVED);
+        AuditLog financeApproval = new AuditLog(
+                finance,
+                AuditAction.FINANCE_APPROVED,
+                request,
+                RequestStatus.IN_REVIEW,
+                RequestStatus.APPROVED);
+        when(approvalRequestRepository.findById(10L))
+                .thenReturn(Optional.of(request));
+        when(userRepository.findByEmail("finance@example.com"))
+                .thenReturn(Optional.of(finance));
+        when(approvalAssignmentRepository
+                .findByApprovalRequest_IdAndStageNumber(10L, 2))
+                .thenReturn(Optional.of(financeAssignment));
+        when(auditLogRepository.findByApprovalRequest_IdOrderByCreatedAtAscIdAsc(10L))
+                .thenReturn(List.of(financeApproval));
+
+        List<AuditLogResponse> result =
+                auditLogService.getRequestAuditHistory(10L, "finance@example.com");
+
+        assertEquals(1, result.size());
+        assertEquals(AuditAction.FINANCE_APPROVED, result.get(0).getAction());
+        verify(approvalAssignmentRepository)
+                .findByApprovalRequest_IdAndStageNumber(10L, 2);
+        verify(auditLogRepository)
+                .findByApprovalRequest_IdOrderByCreatedAtAscIdAsc(10L);
+    }
+
+    @Test
+    void getRequestAuditHistory_deniesFinanceReviewerNotAssignedToRequest() {
+        User employee = createUser(1L, "alice@example.com", UserRole.EMPLOYEE);
+        User finance = createUser(4L, "finance@example.com", UserRole.FINANCE);
+        User assignedFinance =
+                createUser(5L, "other-finance@example.com", UserRole.FINANCE);
+        ApprovalRequest request = createRequest(10L, employee);
+        ApprovalAssignment financeAssignment =
+                new ApprovalAssignment(request, assignedFinance, 2, "Finance Review");
+        when(approvalRequestRepository.findById(10L)).thenReturn(Optional.of(request));
+        when(userRepository.findByEmail("finance@example.com"))
+                .thenReturn(Optional.of(finance));
+        when(approvalAssignmentRepository
+                .findByApprovalRequest_IdAndStageNumber(10L, 2))
+                .thenReturn(Optional.of(financeAssignment));
 
         assertThrows(
                 AccessDeniedException.class,
                 () -> auditLogService.getRequestAuditHistory(10L, "finance@example.com"));
 
-        verifyNoInteractions(auditLogRepository, approvalAssignmentRepository);
+        verify(approvalAssignmentRepository)
+                .findByApprovalRequest_IdAndStageNumber(10L, 2);
+        verifyNoInteractions(auditLogRepository);
     }
 
     @Test

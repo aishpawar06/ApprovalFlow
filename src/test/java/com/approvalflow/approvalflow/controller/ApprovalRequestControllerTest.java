@@ -319,11 +319,15 @@ class ApprovalRequestControllerTest {
     }
 
     @Test
-    void auditHistory_doesNotAllowFinanceRoleYet() throws Exception {
-        mockMvc.perform(get("/api/requests/10/audit-logs").with(financeJwt()))
-                .andExpect(status().isForbidden());
+    void auditHistory_financeCanReachAuditHistory() throws Exception {
+        when(auditLogService.getRequestAuditHistory(10L, "finance@example.com"))
+                .thenReturn(List.of());
 
-        verifyNoInteractions(auditLogService);
+        mockMvc.perform(get("/api/requests/10/audit-logs").with(financeJwt()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isEmpty());
+
+        verify(auditLogService).getRequestAuditHistory(10L, "finance@example.com");
     }
 
     @Test

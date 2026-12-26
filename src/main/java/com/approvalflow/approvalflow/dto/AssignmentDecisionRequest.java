@@ -1,22 +1,22 @@
 package com.approvalflow.approvalflow.dto;
 
-import com.approvalflow.approvalflow.entity.ManagerDecision;
+import com.approvalflow.approvalflow.entity.AssignmentDecision;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
-public class ManagerDecisionRequest {
+public class AssignmentDecisionRequest {
 
     @NotNull(message = "Decision is required")
-    private ManagerDecision decision;
+    private AssignmentDecision decision;
 
     @Size(max = 1000, message = "Comments cannot exceed 1000 characters")
     private String comments;
 
-    public ManagerDecision getDecision() {
+    public AssignmentDecision getDecision() {
         return decision;
     }
 
-    public void setDecision(ManagerDecision decision) {
+    public void setDecision(AssignmentDecision decision) {
         this.decision = decision;
     }
 
